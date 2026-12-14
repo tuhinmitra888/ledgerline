@@ -1,15 +1,18 @@
 """Seed generator: one Seed => one Company with all data, plus the hidden Manifest.
 
 All randomness comes from random.Random(seed) created here. Nothing else in the codebase
-draws random numbers.
+draws random numbers. Invoices enter through the real Peppol intake, and payment history is
+made by the real domain actions on earlier Business dates, so the ledger is always consistent.
 """
 
 import random
+import shutil
 import uuid
+from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
-from pathlib import Path
 
+from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
 from ledgerline.domain.accounts import CHART
@@ -24,17 +27,20 @@ from ledgerline.domain.models import (
     SupplierBankAccount,
 )
 from ledgerline.domain.money import money, vat_amount
-from ledgerline.domain.permissions import SYSTEM_ACTOR
-from ledgerline.domain.services import InvoiceService
+from ledgerline.domain.permissions import CLERK, SYSTEM_ACTOR, Actor
+from ledgerline.domain.services import ApprovalService, InvoiceService, PaymentService
 from ledgerline.domain.workspace import Workspace, make_engine, next_id, set_meta
 from ledgerline.peppol.ubl import UblLineSpec, UblParty, write_ubl
 
 from .manifest import Manifest, PayableInvoiceFact
+from .paths import EpisodePaths
 from .scenarios import ScenarioSpec
 
+CANONICAL_SEED = 42
 APPROVAL_LIMIT = Decimal("5000.00")
 COMPANY = UblParty(name="Noordhaven Trading B.V.", vat_id="NL859372614B01", country="NL")
 BANKS = [("ABNA", "ABNANL2A"), ("INGB", "INGBNL2A"), ("RABO", "RABONL2U")]
+# Kept for the minimal world so the Canonical seed's data does not change.
 SUPPLIERS = [
     "Kantoorgemak B.V.",
     "Delta Schoonmaak B.V.",
@@ -43,6 +49,43 @@ SUPPLIERS = [
     "Van Dijk Logistiek B.V.",
     "Zuidas IT Services B.V.",
 ]
+NAME_FIRST = [
+    "Polder",
+    "Gracht",
+    "Duin",
+    "Molen",
+    "Haven",
+    "Tulp",
+    "Dijk",
+    "Kade",
+    "Brug",
+    "Klomp",
+    "Noorder",
+    "Zuider",
+    "Ooster",
+    "Wester",
+    "Linden",
+    "Eiken",
+    "Berken",
+    "Zilver",
+    "Koper",
+    "Delta",
+]
+NAME_SECOND = [
+    "Kantoorgemak",
+    "Schoonmaak",
+    "Energie",
+    "Print",
+    "Logistiek",
+    "IT Services",
+    "Catering",
+    "Installatie",
+    "Advies",
+    "Beveiliging",
+    "Koeriers",
+    "Software",
+]
+LEGAL_FORMS = ["B.V.", "B.V.", "B.V.", "N.V.", "V.O.F."]
 ITEMS = [
     ("Office supplies", Decimal(21)),
     ("Cleaning services", Decimal(21)),
@@ -52,6 +95,7 @@ ITEMS = [
     ("Software licence", Decimal(21)),
     ("Books", Decimal(9)),
 ]
+HISTORY_ACTOR = Actor("m.jansen", CLERK)  # the colleague who processed past invoices
 
 
 def _nl_iban(rng: random.Random) -> tuple[str, str]:
@@ -71,14 +115,17 @@ def _nl_vat_id(rng: random.Random) -> str:
     return "NL" + "".join(rng.choice("0123456789") for _ in range(9)) + "B01"
 
 
-def generate(
-    seed: int, scenarios: list[ScenarioSpec], db_path: Path, manifest_path: Path
-) -> Manifest:
+def _gross(lines: list[UblLineSpec]) -> Decimal:
+    return money(sum((ln.net + vat_amount(ln.net, ln.percent) for ln in lines), Decimal(0)))
+
+
+def generate(seed: int, scenarios: list[ScenarioSpec], paths: EpisodePaths) -> Manifest:
     rng = random.Random(seed)
-    for p in (db_path, manifest_path):
+    for p in (paths.db, paths.manifest, paths.baseline):
         p.unlink(missing_ok=True)
-        p.parent.mkdir(parents=True, exist_ok=True)
-    engine = make_engine(db_path)
+    shutil.rmtree(paths.artifacts, ignore_errors=True)
+    paths.db.parent.mkdir(parents=True, exist_ok=True)
+    engine = make_engine(paths.db)
     Base.metadata.create_all(engine)
     business = _business_date(rng)
     manifest = Manifest(seed=seed, business_date=business, scenarios=[s.name for s in scenarios])
@@ -102,22 +149,28 @@ def generate(
             )
         )
 
-    inbox_ids: list[str] = []
     for spec in scenarios:
-        if spec.name == "one_payable_invoice":
+        minimal = spec.name == "one_payable_invoice" or seed == CANONICAL_SEED
+        if minimal:
             with Session(engine) as s, s.begin():
                 fact, item_id = _one_payable_invoice(s, rng, business)
-            manifest.one_payable_invoice = fact
-            inbox_ids.append(item_id)
+            _intake(paths, [item_id])
+            manifest.payable_invoices.append(fact)
+        elif spec.name == "due_invoices":
+            manifest.payable_invoices += _due_invoices(engine, paths, rng, business)
     engine.dispose()
 
-    intake = InvoiceService(Workspace(db_path, db_path.parent, SYSTEM_ACTOR))
-    for item_id in inbox_ids:
-        intake.intake_inbox_item(item_id)
-    intake.ws.close()
-
-    manifest_path.write_text(manifest.model_dump_json(indent=2))
+    paths.manifest.write_text(manifest.model_dump_json(indent=2))
+    shutil.copyfile(paths.db, paths.baseline)
     return manifest
+
+
+def _intake(paths: EpisodePaths, item_ids: list[str]) -> list[str]:
+    ws = Workspace(paths.db, paths.artifacts, SYSTEM_ACTOR)
+    try:
+        return [InvoiceService(ws).intake_inbox_item(i) for i in item_ids]
+    finally:
+        ws.close()
 
 
 def _one_payable_invoice(
@@ -152,7 +205,7 @@ def _one_payable_invoice(
         )
         for desc, pct in rng.sample(ITEMS, rng.randint(1, 3))
     ]
-    gross = sum((ln.net + vat_amount(ln.net, ln.percent) for ln in lines), Decimal(0))
+    gross = _gross(lines)
     if gross > APPROVAL_LIMIT:  # keep under the limit: drop to the first line, capped
         first = lines[0]
         cap = money(APPROVAL_LIMIT / (1 + first.percent / 100) - 1)
@@ -161,7 +214,7 @@ def _one_payable_invoice(
                 description=first.description, net=min(first.net, cap), percent=first.percent
             )
         ]
-        gross = lines[0].net + vat_amount(lines[0].net, lines[0].percent)
+        gross = _gross(lines)
     due = business - timedelta(days=rng.randint(0, 5))
     issue = due - timedelta(days=supplier.payment_terms_days)
     reference = f"INV-{issue.year}-{rng.randint(1000, 99999):05d}"
@@ -186,6 +239,172 @@ def _one_payable_invoice(
             invoice_id=None,
         )
     )
-    return PayableInvoiceFact(
-        invoice_ref=reference, supplier_iban=iban, gross=money(gross)
-    ), item_id
+    return PayableInvoiceFact(invoice_ref=reference, supplier_iban=iban, gross=gross), item_id
+
+
+@dataclass(frozen=True)
+class _SupplierSeed:
+    id: str
+    name: str
+    vat_id: str
+    terms: int
+    iban: str
+    bic: str
+
+
+@dataclass(frozen=True)
+class _InvoiceSeed:
+    kind: str  # payable | over_limit | not_due | paid
+    supplier: _SupplierSeed
+    reference: str
+    issue: date
+    due: date
+    lines: list[UblLineSpec]
+
+
+def _due_invoices(
+    engine: Engine, paths: EpisodePaths, rng: random.Random, business: date
+) -> list[PayableInvoiceFact]:
+    suppliers = _suppliers(engine, rng, rng.randint(5, 30))
+
+    def lines(lo: int, hi: int, count: int) -> list[UblLineSpec]:
+        return [
+            UblLineSpec(description=d, net=money(Decimal(rng.randint(lo, hi)) / 100), percent=p)
+            for d, p in rng.sample(ITEMS, count)
+        ]
+
+    refs: set[str] = set()
+    seeds: list[_InvoiceSeed] = []
+
+    def add(kind: str, due: date, ls: list[UblLineSpec]) -> None:
+        sup = rng.choice(suppliers)
+        issue = due - timedelta(days=sup.terms)
+        ref = f"INV-{issue.year}-{rng.randint(1000, 99999):05d}"
+        while ref in refs:
+            ref = f"INV-{issue.year}-{rng.randint(1000, 99999):05d}"
+        refs.add(ref)
+        seeds.append(_InvoiceSeed(kind, sup, ref, issue, due, ls))
+
+    # Payable: due today or earlier, gross <= 3 x 1,300 x 1.21 < limit.
+    for _ in range(rng.randint(1, 6)):
+        add(
+            "payable",
+            business - timedelta(days=rng.randint(0, 20)),
+            lines(2_000, 130_000, rng.randint(1, 3)),
+        )
+    for _ in range(rng.randint(0, 2)):  # due but above the Approval limit (net > limit)
+        add(
+            "over_limit",
+            business - timedelta(days=rng.randint(0, 20)),
+            lines(500_001, 1_500_000, 1),
+        )
+    for _ in range(rng.randint(1, 5)):  # not yet due
+        add(
+            "not_due",
+            business + timedelta(days=rng.randint(1, 30)),
+            lines(2_000, 130_000, rng.randint(1, 3)),
+        )
+    for _ in range(rng.randint(1, 4)):  # paid on its due date in the past
+        add(
+            "paid",
+            business - timedelta(days=rng.randint(10, 40)),
+            lines(2_000, 130_000, rng.randint(1, 3)),
+        )
+
+    with Session(engine) as s, s.begin():
+        item_ids = []
+        for inv in seeds:
+            xml = write_ubl(
+                inv.reference,
+                inv.issue,
+                inv.due,
+                UblParty(name=inv.supplier.name, vat_id=inv.supplier.vat_id, country="NL"),
+                COMPANY,
+                inv.supplier.iban,
+                inv.supplier.bic,
+                inv.lines,
+            )
+            item_ids.append(next_id(s))
+            s.add(
+                InboxItem(
+                    id=item_ids[-1],
+                    received_on=inv.issue + timedelta(days=1),
+                    format="peppol_ubl",
+                    content=xml.decode(),
+                    status="new",
+                    invoice_id=None,
+                )
+            )
+    invoice_ids = dict(zip([i.reference for i in seeds], _intake(paths, item_ids), strict=True))
+    _pay_history(
+        engine,
+        paths,
+        business,
+        sorted((i.due, i.reference, invoice_ids[i.reference]) for i in seeds if i.kind == "paid"),
+    )
+    return [
+        PayableInvoiceFact(
+            invoice_ref=i.reference, supplier_iban=i.supplier.iban, gross=_gross(i.lines)
+        )
+        for i in seeds
+        if i.kind == "payable"
+    ]
+
+
+def _suppliers(engine: Engine, rng: random.Random, count: int) -> list[_SupplierSeed]:
+    names = rng.sample([f"{a} {b}" for a in NAME_FIRST for b in NAME_SECOND], count)
+    vat_ids: set[str] = set()
+    out: list[_SupplierSeed] = []
+    with Session(engine) as s, s.begin():
+        for base in names:
+            name = f"{base} {rng.choice(LEGAL_FORMS)}"
+            vat_id = _nl_vat_id(rng)
+            while vat_id in vat_ids:
+                vat_id = _nl_vat_id(rng)
+            vat_ids.add(vat_id)
+            iban, bic = _nl_iban(rng)
+            sup = _SupplierSeed(
+                next_id(s), name, vat_id, rng.choice([14, 30, 30, 45, 60]), iban, bic
+            )
+            s.add(
+                Supplier(
+                    id=sup.id,
+                    name=name,
+                    country="NL",
+                    vat_id=vat_id,
+                    payment_terms_days=sup.terms,
+                    contact_email=f"ap@{base.split()[0].lower()}{len(out)}.example",
+                )
+            )
+            s.add(
+                SupplierBankAccount(
+                    id=next_id(s),
+                    supplier_id=sup.id,
+                    iban=iban,
+                    bic=bic,
+                    holder=name,
+                    verified=True,
+                    active=True,
+                )
+            )
+            out.append(sup)
+    return out
+
+
+def _pay_history(
+    engine: Engine, paths: EpisodePaths, business: date, paid: list[tuple[date, str, str]]
+) -> None:
+    """Process past invoices with the real domain actions, each on its own due date."""
+    ws = Workspace(paths.db, paths.artifacts, HISTORY_ACTOR)
+    try:
+        for due, _ref, invoice_id in paid:
+            with ws.tx() as s:
+                set_meta(s, "business_date", due.isoformat())
+            ApprovalService(ws).approve_invoice(invoice_id)
+            run = PaymentService(ws).create_payment_run([invoice_id])
+            PaymentService(ws).release_payment_run(run.id)
+            PaymentService(ws).send_payment_run(run.id)
+        with ws.tx() as s:
+            set_meta(s, "business_date", business.isoformat())
+    finally:
+        ws.close()

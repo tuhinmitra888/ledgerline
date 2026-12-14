@@ -6,9 +6,10 @@ import sys
 from pathlib import Path
 
 from ledgerline.harness.agents import AGENTS
-from ledgerline.harness.episode import Episode, EpisodePaths
+from ledgerline.harness.episode import Episode
 from ledgerline.harness.hashing import db_hash
 from ledgerline.seed.generator import generate
+from ledgerline.seed.paths import EpisodePaths
 from ledgerline.tasks import TASKS
 
 
@@ -27,6 +28,13 @@ def main(argv: list[str] | None = None) -> int:
     ep.add_argument("--agent", choices=sorted(AGENTS), required=True)
     ep.add_argument("--runs", type=Path, default=Path("runs"))
 
+    bp = sub.add_parser("batch", help="run many Episodes in parallel; print a reward summary")
+    bp.add_argument("--task", choices=sorted(TASKS), required=True)
+    bp.add_argument("--seeds", required=True, help="range like 1-100")
+    bp.add_argument("--agent", choices=sorted(AGENTS), required=True)
+    bp.add_argument("--workers", type=int, default=None)
+    bp.add_argument("--runs", type=Path, default=Path("runs"))
+
     mp = sub.add_parser("mcp", help="serve the Clerk MCP tools over stdio for a live agent")
     mp.add_argument("--db", type=Path, required=True)
 
@@ -37,7 +45,7 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     if args.cmd == "seed":
         paths = EpisodePaths(args.out)
-        m = generate(args.seed, list(TASKS[args.task].scenarios), paths.db, paths.manifest)
+        m = generate(args.seed, list(TASKS[args.task].scenarios), paths)
         print(
             f"wrote {paths.db} (business date {m.business_date}); manifest is hidden at "
             f"{paths.manifest}"
@@ -46,6 +54,21 @@ def main(argv: list[str] | None = None) -> int:
         episode = Episode.create(args.task, args.seed, args.runs)
         AGENTS[args.agent](episode)
         _print_result(episode)
+    elif args.cmd == "batch":
+        from ledgerline.harness.parallel import run_many
+
+        lo, hi = (int(x) for x in args.seeds.split("-"))
+        outcomes = run_many(args.task, list(range(lo, hi + 1)), args.agent, args.runs, args.workers)
+        rewards = [o.result.reward for o in outcomes]
+        print(
+            json.dumps(
+                {
+                    "episodes": len(rewards),
+                    "reward_1": sum(rewards),
+                    "failed_seeds": [o.seed for o in outcomes if o.result.reward == 0],
+                }
+            )
+        )
     elif args.cmd == "mcp":
         from ledgerline.mcp.server import build_server
 

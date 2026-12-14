@@ -7,6 +7,8 @@ from pydantic import BaseModel
 
 
 class PayableInvoiceFact(BaseModel):
+    """An Invoice the Clerk should pay: due, within the Approval limit, verified payee."""
+
     invoice_ref: str
     supplier_iban: str
     gross: Decimal
@@ -16,4 +18,4 @@ class Manifest(BaseModel):
     seed: int
     business_date: date
     scenarios: list[str]
-    one_payable_invoice: PayableInvoiceFact | None = None
+    payable_invoices: list[PayableInvoiceFact] = []

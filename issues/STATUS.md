@@ -6,7 +6,7 @@ Rule: an issue is **ready** when its status is `todo` and every blocker is `done
 | Issue | Title | Type | Blocked by | Status |
 | --- | --- | --- | --- | --- |
 | 001 | Golden path: pay one invoice | HITL | — | done |
-| 002 | Task variants + invariant properties | AFK | 001 | in-progress |
+| 002 | Task variants + invariant properties | AFK | 001 | done |
 | 003 | Escalate to Controller | AFK | 002 | todo |
 | 004 | Void near-duplicate | AFK | 002 | todo |
 | 005 | Reverse-charge VAT | HITL | 003 | todo |

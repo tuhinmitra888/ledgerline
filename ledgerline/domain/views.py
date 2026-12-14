@@ -20,6 +20,7 @@ class InvoiceSummary(BaseModel):
 
 class InvoiceList(BaseModel):
     business_date: date
+    approval_limit: Decimal  # the acting user's own limit, as any clerk would know it
     invoices: list[InvoiceSummary]
 
 

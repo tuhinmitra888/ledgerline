@@ -74,6 +74,7 @@ class InvoiceService:
                 q = q.where(Invoice.status == status)
             return InvoiceList(
                 business_date=clock(s).today(),
+                approval_limit=approval_limit(s),
                 invoices=[_summary(i) for i in s.scalars(q)],
             )
 

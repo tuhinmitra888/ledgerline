@@ -1,4 +1,4 @@
-"""Task template: prompt + required Scenarios + Verifier checks + scripted reference solution."""
+"""Task template: prompt + Scenarios + scope + Verifier checks + scripted reference solution."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -10,6 +10,7 @@ from ledgerline.mcp.tools import ClerkTools
 from ledgerline.seed.manifest import Manifest
 from ledgerline.seed.scenarios import ScenarioSpec
 from ledgerline.verify.result import Check
+from ledgerline.verify.scope import Scope
 
 TaskChecks = Callable[[Session, Path, Manifest], list[Check]]
 
@@ -20,4 +21,5 @@ class TaskTemplate:
     prompt: str
     scenarios: tuple[ScenarioSpec, ...]
     checks: TaskChecks
+    scope: Callable[[Manifest], Scope]
     reference_solution: Callable[[ClerkTools], None]

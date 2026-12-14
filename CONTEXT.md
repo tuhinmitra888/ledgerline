@@ -88,6 +88,8 @@ This file is the shared vocabulary. Code, tests, issues and task prompts use the
 | **Episode** | One run of one Agent on one Task instance, against its own SQLite file. |
 | **Verifier** | Python function over the end-state database, generated files and Manifest. Returns a Result. |
 | **Invariant** | A check applied to every Episode; any breach forces reward 0. |
+| **Baseline** | Byte copy of an Episode's database as generated (`<name>.baseline.db`). Invariant 6 diffs the end state against it. Never shown to agents. |
+| **Task scope** | What a Task template allows an agent to change: tables it may insert into, and which existing rows and columns it may update. Anything else is an out-of-scope mutation. |
 | **DB hash** | SHA-256 of a canonical dump of every table (ordered by primary key) plus generated artifact files. Determinism is "same Seed + same actions ⇒ same DB hash". |
 | **Result** | `{ reward: 0 | 1, checks: [{name, passed, detail}], invariant_violations: [...] }`. |
 

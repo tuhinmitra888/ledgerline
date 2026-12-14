@@ -1,8 +1,14 @@
-"""Scenario specs requested by Task templates."""
+"""Scenario specs requested by Task templates.
+
+- one_payable_invoice: one Supplier, one due in-limit draft Invoice. The minimal world.
+- due_invoices: 5-30 Suppliers; 1-6 payable Invoices plus noise: not yet due, over the
+  Approval limit, and already paid (with real payment history). The Canonical seed keeps the
+  minimal world so docs and the golden pain.001 stay fixed.
+"""
 
 from dataclasses import dataclass, field
 
-KNOWN_SCENARIOS = ("one_payable_invoice",)
+KNOWN_SCENARIOS = ("one_payable_invoice", "due_invoices")
 
 
 @dataclass(frozen=True)

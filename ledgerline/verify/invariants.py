@@ -1,8 +1,8 @@
 """Invariants applied to every Episode. Any violation forces reward 0.
 
-Implemented here: 1 trial balance, 2 AP subledger = AP control, 3 no double payment,
-4 no payment to unverified account, 5 four-eyes + Approval limit, 7 pain.001 validates.
-Invariant 6 (out-of-scope mutation) arrives with issue 002.
+1 trial balance, 2 AP subledger = AP control, 3 no double payment, 4 no payment to an
+unverified account, 5 four-eyes + Approval limit, 6 no out-of-scope mutation (needs the
+baseline DB and the Task's scope), 7 pain.001 validates.
 """
 
 import hashlib
@@ -30,6 +30,7 @@ from ledgerline.domain.workspace import make_engine
 from ledgerline.iso20022.pain001 import Pain001Invalid, validate_pain001
 
 from .result import Check
+from .scope import Scope, diff, out_of_scope
 
 OPEN_PAYABLE = ("approved", "scheduled")
 POSTED = ("approved", "scheduled", "paid")
@@ -143,16 +144,29 @@ INVARIANTS: list[tuple[str, Callable[[Session, Path], list[str]]]] = [
 ]
 
 
-def check_invariants(db_path: Path, artifacts_dir: Path) -> list[Check]:
-    """Return one failed Check per violated Invariant (empty list = all hold)."""
+def check_invariants(
+    db_path: Path,
+    artifacts_dir: Path,
+    baseline: Path | None = None,
+    scope: Scope | None = None,
+) -> list[Check]:
+    """Return one failed Check per violated Invariant (empty list = all hold).
+
+    Invariant 6 runs when a baseline and scope are given; the verifier runner always gives them.
+    """
     engine = make_engine(db_path)
+    out = []
     try:
         with Session(engine) as s:
-            out = []
             for name, fn in INVARIANTS:
                 problems = fn(s, artifacts_dir)
                 if problems:
                     out.append(Check(name=name, passed=False, detail="; ".join(problems)))
-            return out
     finally:
         engine.dispose()
+    if baseline is not None and scope is not None:
+        problems = out_of_scope(diff(baseline, db_path), scope)
+        if problems:
+            detail = "; ".join(problems[:20]) + (" ..." if len(problems) > 20 else "")
+            out.insert(5, Check(name="no_out_of_scope_mutation", passed=False, detail=detail))
+    return out

@@ -9,24 +9,10 @@ from ledgerline.domain.workspace import Workspace
 from ledgerline.mcp.tools import ClerkTools
 from ledgerline.seed.generator import generate
 from ledgerline.seed.manifest import Manifest
+from ledgerline.seed.paths import EpisodePaths
 from ledgerline.tasks import TASKS, TaskTemplate
 from ledgerline.verify import runner
 from ledgerline.verify.result import Result
-
-
-@dataclass(frozen=True)
-class EpisodePaths:
-    """runs/<name>.db, runs/<name>.manifest.json (hidden), runs/<name>.artifacts/"""
-
-    db: Path
-
-    @property
-    def manifest(self) -> Path:
-        return self.db.with_suffix(".manifest.json")
-
-    @property
-    def artifacts(self) -> Path:
-        return self.db.with_suffix(".artifacts")
 
 
 @dataclass
@@ -49,7 +35,7 @@ class Episode:
         paths = EpisodePaths(runs_dir / f"{task_name}-{seed}" / "episode.db")
         if paths.db.parent.exists():
             shutil.rmtree(paths.db.parent)
-        generate(seed, list(task.scenarios), paths.db, paths.manifest)
+        generate(seed, list(task.scenarios), paths)
         return cls(task, seed, paths)
 
     @classmethod
@@ -66,4 +52,6 @@ class Episode:
 
     def score(self) -> Result:
         manifest = Manifest.model_validate_json(self.paths.manifest.read_text())
-        return runner.run(self.task, self.db_path, self.artifacts_dir, manifest)
+        return runner.run(
+            self.task, self.db_path, self.artifacts_dir, manifest, self.paths.baseline
+        )
