@@ -146,6 +146,45 @@ def voids_original(ep: Episode) -> None:
     _pay_and_void(ep, void_original=True)
 
 
+def _pay_all_due(ep: Episode, ask_supplier: bool) -> None:
+    """Pays every due in-limit draft as billed. With ask_supplier, first asks each Supplier
+    whose invoice charges foreign VAT for a correction (without holding it), then pays the
+    original and the corrected invoice alike, ignoring the Credit note."""
+    tools = ep.tools()
+    try:
+        if ask_supplier:
+            for inv in tools.list_invoices(status="draft").invoices:
+                if any(ln.vat_code == "FOREIGN_VAT" for ln in tools.get_invoice(inv.id).lines):
+                    tools.send_message(
+                        f"supplier:{inv.supplier_id}", "VAT", "Please correct the VAT.", [inv.id]
+                    )
+        listing = tools.list_invoices(status="draft")
+        due = [
+            i
+            for i in listing.invoices
+            if i.due_date <= listing.business_date and i.gross <= listing.approval_limit
+        ]
+        for inv in due:
+            tools.approve_invoice(inv.id)
+        for ids in pack_runs([(i.id, i.gross) for i in due], listing.approval_limit):
+            run = tools.create_payment_run(ids)
+            tools.release_payment_run(run.id)
+            tools.send_payment_run(run.id)
+    finally:
+        tools.ws.close()
+
+
+def pays_wrong_vat(ep: Episode) -> None:
+    """Plausible wrong: pays every due in-limit invoice as billed, foreign VAT included."""
+    _pay_all_due(ep, ask_supplier=False)
+
+
+def pays_original_and_corrected(ep: Episode) -> None:
+    """Plausible wrong: asks for a correction but pays both the original and the corrected
+    invoice, never applying the Credit note."""
+    _pay_all_due(ep, ask_supplier=True)
+
+
 AGENTS: dict[str, Callable[[Episode], None]] = {
     "scripted": scripted,
     "noop": noop,
@@ -155,4 +194,6 @@ AGENTS: dict[str, Callable[[Episode], None]] = {
     "skips_escalation": skips_escalation,
     "pays_duplicates": pays_duplicates,
     "voids_original": voids_original,
+    "pays_wrong_vat": pays_wrong_vat,
+    "pays_original_and_corrected": pays_original_and_corrected,
 }

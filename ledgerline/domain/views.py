@@ -37,7 +37,29 @@ class InvoiceDetail(InvoiceSummary):
     net: Decimal
     vat: Decimal
     entered_by: str
+    edited_by: str | None = None
+    hold_reason: str | None = None
     lines: list[InvoiceLineView]
+
+
+class CreditNoteView(BaseModel):
+    id: str
+    supplier_id: str
+    supplier_name: str
+    supplier_reference: str
+    credited_reference: str
+    credited_invoice_id: str | None
+    issue_date: date
+    currency: str
+    net: Decimal
+    vat: Decimal
+    gross: Decimal
+    status: str
+
+
+class CreditNoteList(BaseModel):
+    business_date: date
+    credit_notes: list[CreditNoteView]
 
 
 class BankAccountView(BaseModel):

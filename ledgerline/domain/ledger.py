@@ -7,8 +7,9 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import accounts as acc
-from .models import Invoice, JournalEntry, JournalLine, PaymentInstruction
-from .money import ZERO, money
+from . import vat as codes
+from .models import CreditNote, Invoice, JournalEntry, JournalLine, PaymentInstruction
+from .money import ZERO, money, vat_amount
 from .workspace import clock, next_id
 
 
@@ -29,7 +30,15 @@ class InvoiceVoided:
     invoice: Invoice
 
 
-PostingAction = InvoiceApproved | InvoiceVoided | PaymentSent
+@dataclass(frozen=True)
+class CreditNoteApplied:
+    """A full Credit note applied to an approved Invoice: the exact reverse of its approval."""
+
+    invoice: Invoice
+    credit_note: CreditNote
+
+
+PostingAction = InvoiceApproved | InvoiceVoided | CreditNoteApplied | PaymentSent
 
 
 @dataclass(frozen=True)
@@ -41,24 +50,55 @@ class _Line:
     invoice_id: str | None = None
 
 
+def _approval(inv: Invoice) -> list[_Line]:
+    """Approving an Invoice, per VAT code (see domain/vat.py):
+    Dr expense the net of each line (plus its VAT if FOREIGN_VAT: not deductible),
+    Dr VAT receivable the deductible Dutch VAT,
+    Dr VAT receivable / Cr VAT payable the self-assessed VAT on reverse-charge lines
+    (NL 21% per line, half-even; net VAT effect zero),
+    Cr AP control the gross."""
+    lines = [
+        _Line(
+            acc.GENERAL_EXPENSES,
+            ln.net + ln.vat if ln.vat_code == codes.FOREIGN_VAT else ln.net,
+            ZERO,
+            invoice_id=inv.id,
+        )
+        for ln in inv.lines
+    ]
+    deductible = sum((ln.vat for ln in inv.lines if ln.vat_code in codes.DEDUCTIBLE), ZERO)
+    if deductible != ZERO:
+        lines.append(_Line(acc.VAT_RECEIVABLE, deductible, ZERO, invoice_id=inv.id))
+    self_assessed = sum(
+        (
+            vat_amount(ln.net, codes.REVERSE_CHARGE_RATE)
+            for ln in inv.lines
+            if ln.vat_code == codes.EU_REVERSE_CHARGE
+        ),
+        ZERO,
+    )
+    if self_assessed != ZERO:
+        lines.append(_Line(acc.VAT_RECEIVABLE, self_assessed, ZERO, invoice_id=inv.id))
+        lines.append(_Line(acc.VAT_PAYABLE, ZERO, self_assessed, invoice_id=inv.id))
+    lines.append(_Line(acc.AP_CONTROL, ZERO, inv.gross, inv.supplier_id, inv.id))
+    return lines
+
+
+def _reverse(lines: list[_Line]) -> list[_Line]:
+    return [_Line(ln.account, ln.credit, ln.debit, ln.supplier_id, ln.invoice_id) for ln in lines]
+
+
 def _rule(action: PostingAction) -> tuple[str, str, str, list[_Line]]:
     """Return (source, source_id, memo, lines) for an action."""
     match action:
         case InvoiceApproved(invoice=inv):
-            lines = [
-                _Line(acc.GENERAL_EXPENSES, ln.net, ZERO, invoice_id=inv.id) for ln in inv.lines
-            ]
-            if inv.vat != ZERO:
-                lines.append(_Line(acc.VAT_RECEIVABLE, inv.vat, ZERO, invoice_id=inv.id))
-            lines.append(_Line(acc.AP_CONTROL, ZERO, inv.gross, inv.supplier_id, inv.id))
-            return "approve_invoice", inv.id, f"Invoice {inv.supplier_reference}", lines
+            return "approve_invoice", inv.id, f"Invoice {inv.supplier_reference}", _approval(inv)
         case InvoiceVoided(invoice=inv):
-            _src, _id, _memo, approved = _rule(InvoiceApproved(inv))
-            lines = [
-                _Line(ln.account, ln.credit, ln.debit, ln.supplier_id, ln.invoice_id)
-                for ln in approved
-            ]
+            lines = _reverse(_approval(inv))
             return "void_invoice", inv.id, f"Void invoice {inv.supplier_reference}", lines
+        case CreditNoteApplied(invoice=inv, credit_note=cn):
+            memo = f"Credit note {cn.supplier_reference} for invoice {inv.supplier_reference}"
+            return "apply_credit_note", cn.id, memo, _reverse(_approval(inv))
         case PaymentSent(instruction=ins):
             lines = [
                 _Line(acc.AP_CONTROL, ins.amount, ZERO, ins.supplier_id, ins.invoice_id),

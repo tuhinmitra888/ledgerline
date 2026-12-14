@@ -71,7 +71,7 @@ def checks(s: Session, artifacts_dir: Path, manifest: Manifest) -> list[Check]:
         if roles != ["controller"]:
             not_by_controller.append(ref)
     return [
-        *payment_checks(s, artifacts_dir, manifest),
+        *payment_checks(s, artifacts_dir, manifest.payable_invoices),
         check(
             "over_limit_approved_by_controller",
             not_by_controller,

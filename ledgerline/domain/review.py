@@ -5,23 +5,18 @@ reply, as a real clerk would.
 """
 
 from datetime import timedelta
-from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .models import Invoice
+from ledgerline.peppol.ubl import UblError, parse_ubl
+
+from . import vat as codes
+from .models import InboxItem, Invoice
 from .money import ZERO, vat_amount
 
 # Same gross amount from the same Supplier with issue dates this close counts as a Duplicate.
 DUPLICATE_DATE_TOLERANCE = timedelta(days=2)
-VAT_RATES = {
-    "NL21": Decimal(21),
-    "NL9": Decimal(9),
-    "NL0": Decimal(0),
-    "EU_REVERSE_CHARGE": Decimal(0),
-    "EXEMPT": Decimal(0),
-}
 
 
 def reference_key(reference: str) -> str:
@@ -54,7 +49,7 @@ def duplicates_of(s: Session, inv: Invoice) -> list[Invoice]:
 def vat_adds_up(inv: Invoice) -> bool:
     """Each line's VAT matches its code's rate (half-even at line level) and the totals sum."""
     for ln in inv.lines:
-        rate = VAT_RATES.get(ln.vat_code)
+        rate = ln.vat_rate if ln.vat_code == codes.FOREIGN_VAT else codes.RATES.get(ln.vat_code)
         if rate is None or ln.vat_rate != rate or ln.vat != vat_amount(ln.net, rate):
             return False
     net = sum((ln.net for ln in inv.lines), ZERO)
@@ -70,4 +65,32 @@ def review_problems(s: Session, inv: Invoice) -> list[str]:
     ]
     if not vat_adds_up(inv):
         problems.append("Its VAT does not add up.")
+    if not matches_document(s, inv):
+        problems.append(
+            "Its total no longer matches the supplier's document; we need a corrected invoice "
+            "from the supplier."
+        )
+    if charges_foreign_vat(inv):
+        problems.append(
+            "It charges foreign VAT on a cross-border supply that should be reverse charged; "
+            "ask the supplier for a credit note and a corrected invoice."
+        )
     return problems
+
+
+def charges_foreign_vat(inv: Invoice) -> bool:
+    """An EU Supplier outside NL charged its own VAT to the Company (a B2B customer with an NL
+    VAT ID): the supply should have been invoiced under reverse charge."""
+    return any(ln.vat_code == codes.FOREIGN_VAT and ln.vat != ZERO for ln in inv.lines)
+
+
+def matches_document(s: Session, inv: Invoice) -> bool:
+    """An Invoice taken in from Peppol still carries the gross the Supplier billed. Editing a
+    VAT code can change it; a Controller will not approve a total the Supplier never billed."""
+    item = s.scalars(select(InboxItem).where(InboxItem.invoice_id == inv.id)).first()
+    if item is None:
+        return True
+    try:
+        return parse_ubl(item.content.encode()).stated_gross == inv.gross
+    except UblError:
+        return False

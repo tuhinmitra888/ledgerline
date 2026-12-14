@@ -116,6 +116,8 @@ def _approvals(s: Session, _: Path) -> list[str]:
         for log in logs:
             if log.actor == inv.entered_by:
                 problems.append(f"invoice {inv.id} approved by its enterer")
+            if log.actor == inv.edited_by:
+                problems.append(f"invoice {inv.id} approved by its editor")
             if log.approval_limit is not None and log.gross > log.approval_limit:
                 problems.append(f"invoice {inv.id} approved above limit")
             if log.gross != inv.gross:

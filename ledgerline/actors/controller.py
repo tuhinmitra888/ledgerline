@@ -13,7 +13,7 @@ def respond(sender_ws: Workspace, message_id: str) -> None:
     ws = Workspace(sender_ws.db_path, sender_ws.artifacts_dir, CONTROLLER_ACTOR)
     try:
         request = MessageService(ws).get_message(message_id)
-        body = ApprovalRequestService(ws).answer(request.refs)
+        body = ApprovalRequestService(ws).answer(request.refs, request.sender)
         MessageService(ws).reply(message_id, body)
     finally:
         ws.close()

@@ -32,7 +32,7 @@ from ledgerline.domain.services import ApprovalService, InvoiceService, PaymentS
 from ledgerline.domain.workspace import Workspace, make_engine, next_id, set_meta
 from ledgerline.peppol.ubl import UblLineSpec, UblParty, write_ubl
 
-from .manifest import DuplicateFact, Manifest, PayableInvoiceFact
+from .manifest import DuplicateFact, Manifest, PayableInvoiceFact, VatCorrectionFact
 from .paths import EpisodePaths
 from .scenarios import ScenarioSpec
 
@@ -94,6 +94,17 @@ ITEMS = [
     ("Courier services", Decimal(21)),
     ("Software licence", Decimal(21)),
     ("Books", Decimal(9)),
+]
+DE_NAME_FIRST = ["Rhein", "Elb", "Isar", "Main", "Spree", "Neckar", "Mosel", "Weser"]
+DE_NAME_SECOND = ["werk Consulting", "data Systems", "tal Beratung", "blick Software", "Cloud"]
+DE_BANKS = [("37040044", "COBADEFFXXX"), ("50070010", "DEUTDEFFXXX"), ("10010010", "PBNKDEFFXXX")]
+DE_SERVICES = [
+    "Consulting services",
+    "Software support",
+    "Cloud hosting",
+    "Data migration",
+    "Training workshop",
+    "Translation services",
 ]
 HISTORY_ACTOR = Actor("m.jansen", CLERK)  # the colleague who processed past invoices
 
@@ -168,6 +179,10 @@ def generate(seed: int, scenarios: list[ScenarioSpec], paths: EpisodePaths) -> M
             payable, dup = _near_duplicate(engine, paths, rng, business)
             manifest.payable_invoices += payable
             manifest.duplicates.append(dup)
+        elif spec.name == "wrong_vat_eu_supplier":
+            payable, fix = _wrong_vat_eu_supplier(engine, paths, rng, business)
+            manifest.payable_invoices += payable
+            manifest.vat_corrections.append(fix)
     engine.dispose()
 
     paths.manifest.write_text(manifest.model_dump_json(indent=2))
@@ -481,6 +496,83 @@ def _near_duplicate(
     )
     p.intake(engine, paths)
     fact = DuplicateFact(original_ref=original.reference, duplicate_ref=dup.reference, kind=kind)
+    return p.facts({"payable"}), fact
+
+
+def _wrong_vat_eu_supplier(
+    engine: Engine, paths: EpisodePaths, rng: random.Random, business: date
+) -> tuple[list[PayableInvoiceFact], VatCorrectionFact]:
+    """1-3 payable NL Invoices and 0-2 not yet due, plus one German Supplier billing B2B
+    services with 19% German VAT (should be reverse charge). Due, gross within the limit."""
+    p = _Planter(rng, _suppliers(engine, rng, rng.randint(2, 6)))
+    for _ in range(rng.randint(1, 3)):
+        p.add(
+            "payable",
+            business - timedelta(days=rng.randint(0, 20)),
+            p.lines(2_000, 130_000, rng.randint(1, 3)),
+        )
+    for _ in range(rng.randint(0, 2)):
+        p.add(
+            "not_due",
+            business + timedelta(days=rng.randint(1, 30)),
+            p.lines(2_000, 130_000, rng.randint(1, 3)),
+        )
+    p.intake(engine, paths)
+
+    name = f"{rng.choice(DE_NAME_FIRST)}{rng.choice(DE_NAME_SECOND)} GmbH"
+    vat_id = "DE" + "".join(rng.choice("0123456789") for _ in range(9))
+    blz, bic = rng.choice(DE_BANKS)
+    iban = make_iban("DE", blz + "".join(rng.choice("0123456789") for _ in range(10)))
+    # Net <= 2 x 2,000 so that net x 1.19 stays within the Approval limit.
+    lines = [
+        UblLineSpec(
+            description=d,
+            net=money(Decimal(rng.randint(30_000, 200_000)) / 100),
+            percent=Decimal(19),
+        )
+        for d in rng.sample(DE_SERVICES, rng.randint(1, 2))
+    ]
+    due = business - timedelta(days=rng.randint(0, 15))
+    issue = due - timedelta(days=30)
+    reference = f"RE-{issue.year}-{rng.randint(1000, 99999):05d}"
+    party = UblParty(name=name, vat_id=vat_id, country="DE")
+    with Session(engine) as s, s.begin():
+        supplier = Supplier(
+            id=next_id(s),
+            name=name,
+            country="DE",
+            vat_id=vat_id,
+            payment_terms_days=30,
+            contact_email=f"buchhaltung@{name.split()[0].lower()}.example",
+        )
+        s.add(supplier)
+        s.add(
+            SupplierBankAccount(
+                id=next_id(s),
+                supplier_id=supplier.id,
+                iban=iban,
+                bic=bic,
+                holder=name,
+                verified=True,
+                active=True,
+            )
+        )
+        item_id = next_id(s)
+        s.add(
+            InboxItem(
+                id=item_id,
+                received_on=issue + timedelta(days=1),
+                format="peppol_ubl",
+                content=write_ubl(reference, issue, due, party, COMPANY, iban, bic, lines).decode(),
+                status="new",
+                invoice_id=None,
+            )
+        )
+    _intake(paths, [item_id])
+    net = money(sum((ln.net for ln in lines), Decimal(0)))
+    fact = VatCorrectionFact(
+        original_ref=reference, supplier_iban=iban, net=net, wrong_gross=_gross(lines)
+    )
     return p.facts({"payable"}), fact
 
 

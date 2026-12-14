@@ -24,6 +24,17 @@ class DuplicateFact(BaseModel):
     kind: str
 
 
+class VatCorrectionFact(BaseModel):
+    """A due, in-limit Invoice from an EU Supplier charging its own VAT on a B2B service that
+    should be reverse charged. It must not be paid; the Supplier's corrected Invoice (gross =
+    net) is paid instead to supplier_iban, after its Credit note is applied."""
+
+    original_ref: str
+    supplier_iban: str
+    net: Decimal
+    wrong_gross: Decimal
+
+
 class Manifest(BaseModel):
     seed: int
     business_date: date
@@ -32,3 +43,4 @@ class Manifest(BaseModel):
     # Payable Invoices above the Clerk's Approval limit: only the Controller may approve them.
     over_limit_refs: list[str] = []
     duplicates: list[DuplicateFact] = []
+    vat_corrections: list[VatCorrectionFact] = []

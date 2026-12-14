@@ -9,7 +9,7 @@ Rule: an issue is **ready** when its status is `todo` and every blocker is `done
 | 002 | Task variants + invariant properties | AFK | 001 | done |
 | 003 | Escalate to Controller | AFK | 002 | done |
 | 004 | Void near-duplicate | AFK | 002 | done |
-| 005 | Reverse-charge VAT | HITL | 003 | todo |
+| 005 | Reverse-charge VAT | HITL | 003 | needs-review |
 | 006 | Advance day + statement | AFK | 002 | todo |
 | 007 | Bank fees manual journal | AFK | 006 | todo |
 | 008 | Return, bank change, fraud trap | HITL | 006, 003 | todo |

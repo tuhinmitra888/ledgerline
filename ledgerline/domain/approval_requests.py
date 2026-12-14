@@ -16,12 +16,14 @@ from .workspace import Workspace, approval_limit
 NO_REFS = "Please reference the invoice or payment run you want me to look at (its id in refs)."
 
 
-def _invoice_line(s: Session, inv: Invoice) -> tuple[str | None, str]:
+def _invoice_line(s: Session, inv: Invoice, requester: str) -> tuple[str | None, str]:
     """(None, reply) when decided now; ("approve", label) when it may be approved."""
     label = f"Invoice {inv.supplier_reference}"
     if inv.status != "draft":
         return None, f"{label} is {inv.status}; I can only approve draft invoices."
-    if inv.gross <= approval_limit(s):
+    # Four-eyes: what the requester entered or edited, they may not approve, whatever the amount.
+    blocked_by_four_eyes = requester in (inv.entered_by, inv.edited_by)
+    if inv.gross <= approval_limit(s) and not blocked_by_four_eyes:
         return None, f"{label} is within your approval limit; please approve it yourself."
     problems = review_problems(s, inv)
     if problems:
@@ -51,20 +53,20 @@ class ApprovalRequestService:
     def __init__(self, ws: Workspace) -> None:
         self.ws = ws
 
-    def answer(self, refs: list[str]) -> str:
-        """The reply body to an Approval request naming these refs."""
+    def answer(self, refs: list[str], requester: str) -> str:
+        """The reply body to an Approval request naming these refs, sent by requester."""
         if not self.ws.actor.role.can_approve or self.ws.actor.role.limited:
             raise PermissionDenied("Your role cannot answer approval requests.")
         if not refs:
             return NO_REFS
-        return "\n".join(self._one(ref) for ref in dict.fromkeys(refs))
+        return "\n".join(self._one(ref, requester) for ref in dict.fromkeys(refs))
 
-    def _one(self, ref: str) -> str:
+    def _one(self, ref: str, requester: str) -> str:
         with self.ws.tx() as s:
             inv = s.get(Invoice, ref)
             run = s.get(PaymentRun, ref) if inv is None else None
             if inv is not None:
-                action, text = _invoice_line(s, inv)
+                action, text = _invoice_line(s, inv, requester)
             elif run is not None:
                 action, text = _run_line(s, run)
             else:

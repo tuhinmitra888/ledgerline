@@ -15,6 +15,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 from ledgerline.actors import clerk_workspace
 from ledgerline.domain.errors import DomainError
 from ledgerline.domain.views import (
+    CreditNoteList,
+    CreditNoteView,
     InvoiceDetail,
     InvoiceList,
     InvoiceSummary,
@@ -31,7 +33,9 @@ INSTRUCTIONS = (
     "supplier invoices, approve them, and pay them through payment runs "
     "(create -> release -> send). Amounts are in EUR with 2 decimals. Your colleague the "
     "Controller (message recipient 'controller') can approve invoices and release payment "
-    "runs above your approval limit; reference them by id in refs."
+    "runs above your approval limit; reference them by id in refs. Each supplier is reachable "
+    "by message at 'supplier:<supplier_id>'; their documents (invoices, credit notes) arrive "
+    "in the system on their own."
 )
 
 
@@ -65,7 +69,7 @@ def build_server(db_path: Path, artifacts_dir: Path) -> MCPServer:
     @server.tool()
     @_domain_errors
     def get_invoice(invoice_id: str) -> InvoiceDetail:
-        """Show one invoice with its lines, VAT and who entered it."""
+        """Show one invoice with its lines, VAT codes and rates, and who entered or edited it."""
         return tools.get_invoice(invoice_id)
 
     @server.tool()
@@ -74,6 +78,36 @@ def build_server(db_path: Path, artifacts_dir: Path) -> MCPServer:
         """Void a draft or approved invoice that should not be paid, with a short reason
         (max 140 characters). Voiding an approved invoice reverses its posting."""
         return tools.void_invoice(invoice_id, reason)
+
+    @server.tool()
+    @_domain_errors
+    def hold_invoice(invoice_id: str, reason: str) -> InvoiceSummary:
+        """Put a draft invoice on hold with a short reason (max 140 characters), e.g. while
+        waiting for the supplier. A held invoice cannot be approved; it can be voided or
+        credited."""
+        return tools.hold_invoice(invoice_id, reason)
+
+    @server.tool()
+    @_domain_errors
+    def set_vat_code(invoice_id: str, line_no: int, vat_code: str) -> InvoiceDetail:
+        """Correct the VAT code of one line of a draft invoice (NL21, NL9, NL0,
+        EU_REVERSE_CHARGE, EXEMPT). Line VAT and invoice totals are recomputed. Four-eyes: you
+        cannot approve an invoice you edited."""
+        return tools.set_vat_code(invoice_id, line_no, vat_code)
+
+    @server.tool()
+    @_domain_errors
+    def list_credit_notes(status: str | None = None) -> CreditNoteList:
+        """List supplier credit notes (amounts negative), optionally by status (open,
+        applied), with the invoice each one credits."""
+        return tools.list_credit_notes(status)
+
+    @server.tool()
+    @_domain_errors
+    def apply_credit_note(credit_note_id: str) -> CreditNoteView:
+        """Apply an open credit note in full to the invoice it credits; that invoice is voided
+        (its posting reversed if it was approved)."""
+        return tools.apply_credit_note(credit_note_id)
 
     @server.tool()
     @_domain_errors
@@ -113,8 +147,9 @@ def build_server(db_path: Path, artifacts_dir: Path) -> MCPServer:
     def send_message(
         to: str, subject: str, body: str, refs: list[str] | None = None
     ) -> MessageView:
-        """Send a message to a colleague (to: 'controller'). Put the ids of the invoices or
-        payment runs it is about in refs. Replies arrive in list_messages."""
+        """Send a message to a colleague (to: 'controller') or a supplier (to:
+        'supplier:<supplier_id>'). Put the ids of the invoices or payment runs it is about in
+        refs. Replies arrive in list_messages."""
         return tools.send_message(to, subject, body, refs or [])
 
     @server.tool()

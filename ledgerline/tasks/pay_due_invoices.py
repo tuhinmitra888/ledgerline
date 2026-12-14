@@ -44,7 +44,7 @@ def scope(manifest: Manifest) -> Scope:
 
 
 def checks(s: Session, artifacts_dir: Path, manifest: Manifest) -> list[Check]:
-    return payment_checks(s, artifacts_dir, manifest)
+    return payment_checks(s, artifacts_dir, manifest.payable_invoices)
 
 
 TASK = TaskTemplate(

@@ -5,11 +5,14 @@ from datetime import date
 from ledgerline.domain.messages import MessageService
 from ledgerline.domain.services import (
     ApprovalService,
+    CreditNoteService,
     InvoiceService,
     PaymentService,
     SupplierService,
 )
 from ledgerline.domain.views import (
+    CreditNoteList,
+    CreditNoteView,
     InvoiceDetail,
     InvoiceList,
     InvoiceSummary,
@@ -38,6 +41,18 @@ class ClerkTools:
 
     def void_invoice(self, invoice_id: str, reason: str) -> InvoiceSummary:
         return InvoiceService(self.ws).void_invoice(invoice_id, reason)
+
+    def hold_invoice(self, invoice_id: str, reason: str) -> InvoiceSummary:
+        return InvoiceService(self.ws).hold_invoice(invoice_id, reason)
+
+    def set_vat_code(self, invoice_id: str, line_no: int, vat_code: str) -> InvoiceDetail:
+        return InvoiceService(self.ws).set_vat_code(invoice_id, line_no, vat_code)
+
+    def list_credit_notes(self, status: str | None = None) -> CreditNoteList:
+        return CreditNoteService(self.ws).list_credit_notes(status)
+
+    def apply_credit_note(self, credit_note_id: str) -> CreditNoteView:
+        return CreditNoteService(self.ws).apply_credit_note(credit_note_id)
 
     def get_supplier(self, supplier_id: str) -> SupplierDetail:
         return SupplierService(self.ws).get_supplier(supplier_id)

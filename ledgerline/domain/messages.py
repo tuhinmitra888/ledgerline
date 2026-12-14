@@ -10,9 +10,9 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from .errors import NotFound, ValidationFailed
-from .models import Message
+from .models import Message, Supplier
 from .views import MessageList, MessageView
-from .workspace import Workspace, clock, next_id
+from .workspace import Responder, Workspace, clock, next_id
 
 MAX_SUBJECT = 140
 MAX_BODY = 2000
@@ -63,10 +63,7 @@ class MessageService:
         self.ws = ws
 
     def send_message(self, to: str, subject: str, body: str, refs: list[str]) -> MessageView:
-        responder = self.ws.recipients.get(to)
-        if responder is None:
-            known = ", ".join(sorted(self.ws.recipients)) or "none"
-            raise ValidationFailed(f"Unknown recipient. Use one of: {known}.")
+        responder = self._responder(to)
         if not subject.strip() or len(subject) > MAX_SUBJECT:
             raise ValidationFailed(f"Subject must be 1-{MAX_SUBJECT} characters.")
         if len(body) > MAX_BODY:
@@ -77,6 +74,21 @@ class MessageService:
             view = _view(_add(s, self.ws.actor.user_id, to, subject, body, list(refs)))
         responder(self.ws, view.id)
         return view
+
+    def _responder(self, to: str) -> Responder:
+        """A fixed address ('controller') or a prefixed one ('supplier:<supplier_id>')."""
+        prefix, sep, rest = to.partition(":")
+        responder = self.ws.recipients.get(prefix if sep else to)
+        if responder is not None and sep:
+            with self.ws.tx() as s:
+                if prefix != "supplier" or s.get(Supplier, rest) is None:
+                    responder = None
+        if responder is None:
+            known = ", ".join(
+                f"{k}:<{k}_id>" if k == "supplier" else k for k in sorted(self.ws.recipients)
+            )
+            raise ValidationFailed(f"Unknown recipient. Use one of: {known or 'none'}.")
+        return responder
 
     def get_message(self, message_id: str) -> MessageView:
         """A Message sent to or by the acting user."""

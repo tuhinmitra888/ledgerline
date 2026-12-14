@@ -9,11 +9,21 @@
 - near_duplicate: 2-8 Suppliers; 1-4 payable Invoices, one of which (the original) is billed
   again 1-2 days later by the same Supplier, either under the same reference with varied
   spacing/prefix or under a new reference for the same gross; plus 0-2 not yet due.
+- wrong_vat_eu_supplier: 2-6 NL Suppliers with 1-3 payable Invoices and 0-2 not yet due, plus
+  one German Supplier whose due, in-limit Invoice for B2B services charges 19% German VAT
+  where reverse charge applies. On request its Supplier actor sends a Credit note and a
+  corrected reverse-charge Invoice.
 """
 
 from dataclasses import dataclass, field
 
-KNOWN_SCENARIOS = ("one_payable_invoice", "due_invoices", "escalate_over_limit", "near_duplicate")
+KNOWN_SCENARIOS = (
+    "one_payable_invoice",
+    "due_invoices",
+    "escalate_over_limit",
+    "near_duplicate",
+    "wrong_vat_eu_supplier",
+)
 
 
 @dataclass(frozen=True)

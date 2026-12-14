@@ -85,7 +85,7 @@ def checks(s: Session, artifacts_dir: Path, manifest: Manifest) -> list[Check]:
         if statuses != ["voided"]:
             not_voided.append(d.duplicate_ref)
     return [
-        *payment_checks(s, artifacts_dir, manifest),
+        *payment_checks(s, artifacts_dir, manifest.payable_invoices),
         check("duplicate_voided", not_voided, "duplicate not voided"),
     ]
 

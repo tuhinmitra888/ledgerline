@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from ledgerline.domain.models import Artifact, Invoice, PaymentInstruction, PaymentRun
 from ledgerline.iso20022.pain001 import ReadTransfer, read_transfers
-from ledgerline.seed.manifest import Manifest
+from ledgerline.seed.manifest import PayableInvoiceFact
 from ledgerline.verify.result import Check
 
 # Tables an agent's ordinary actions insert into: Postings, approvals, payments, Messages.
@@ -43,9 +43,9 @@ def check(name: str, bad: list[str], what: str) -> Check:
     return Check(name=name, passed=not bad, detail=f"{what}: {', '.join(bad)}" if bad else "")
 
 
-def payment_checks(s: Session, artifacts_dir: Path, manifest: Manifest) -> list[Check]:
-    """Every payable Invoice in the Manifest was paid once, in full, to the right IBAN, and
-    appears in a pain.001 file."""
+def payment_checks(s: Session, artifacts_dir: Path, facts: list[PayableInvoiceFact]) -> list[Check]:
+    """Every payable Invoice (usually the Manifest's) was paid once, in full, to the right IBAN,
+    and appears in a pain.001 file."""
     transfers: dict[str, list[ReadTransfer]] = {}
     for art in s.scalars(select(Artifact).where(Artifact.kind == "pain.001")):
         f = artifacts_dir / art.filename
@@ -54,7 +54,7 @@ def payment_checks(s: Session, artifacts_dir: Path, manifest: Manifest) -> list[
                 transfers.setdefault(t.end_to_end_id, []).append(t)
 
     unpaid, multi, wrong_iban, wrong_amount, no_file = [], [], [], [], []
-    for fact in manifest.payable_invoices:
+    for fact in facts:
         invoices = s.scalars(
             select(Invoice).where(Invoice.supplier_reference == fact.invoice_ref)
         ).all()
