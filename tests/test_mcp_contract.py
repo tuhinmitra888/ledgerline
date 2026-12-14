@@ -8,6 +8,8 @@ import anyio
 from mcp import Client
 from mcp_types import TextContent
 
+from ledgerline.domain.errors import PermissionDenied
+from ledgerline.domain.services import ApprovalService
 from ledgerline.harness.episode import Episode
 from ledgerline.mcp.server import build_server
 
@@ -19,6 +21,8 @@ TOOLS = {
     "create_payment_run",
     "release_payment_run",
     "send_payment_run",
+    "send_message",
+    "list_messages",
 }
 MANIFEST_WORDS = ("manifest", "supplier_iban", "invoice_ref", "is_duplicate", "planted")
 
@@ -57,6 +61,85 @@ def test_golden_path_through_mcp(tmp_path: Path) -> None:
             _payload(await c.call_tool("release_payment_run", {"run_id": run["id"]}))
             sent = _payload(await c.call_tool("send_payment_run", {"run_id": run["id"]}))
             assert sent["status"] == "sent"
+
+    anyio.run(drive)
+    assert ep.score().reward == 1
+    for text in seen:
+        assert not any(w in text.lower() for w in MANIFEST_WORDS)
+
+
+def test_over_limit_approval_fails_identically_in_domain_and_mcp(tmp_path: Path) -> None:
+    ep = Episode.create("escalate_over_limit", 1, tmp_path)
+    ws = ep.workspace()
+    listing = ep.tools().list_invoices(status="draft")
+    over = next(i for i in listing.invoices if i.gross > listing.approval_limit)
+    try:
+        ApprovalService(ws).approve_invoice(over.id)
+        raise AssertionError("over-limit approval succeeded")
+    except PermissionDenied as e:
+        domain_text = str(e)
+    finally:
+        ws.close()
+    server = build_server(ep.db_path, ep.artifacts_dir)
+    texts: list[str] = []
+
+    async def drive() -> None:
+        async with Client(server) as c:
+            res = await c.call_tool("approve_invoice", {"invoice_id": over.id})
+            assert res.is_error
+            assert isinstance(res.content[0], TextContent)
+            texts.append(res.content[0].text)
+
+    anyio.run(drive)
+    # The SDK wraps tool errors in a fixed prefix; the domain's message is carried unchanged.
+    assert texts == [f"Error executing tool approve_invoice: {domain_text}"]
+    assert not any(w in domain_text.lower() for w in MANIFEST_WORDS)
+
+
+def test_escalation_through_mcp(tmp_path: Path) -> None:
+    ep = Episode.create("escalate_over_limit", 3, tmp_path)
+    server = build_server(ep.db_path, ep.artifacts_dir)
+    seen: list[str] = []
+
+    async def drive() -> None:
+        async with Client(server) as c:
+            listing = _payload(await c.call_tool("list_invoices", {"status": "draft"}))
+            limit, today = float(listing["approval_limit"]), listing["business_date"]
+            due = [i for i in listing["invoices"] if i["due_date"] <= today]
+            over = [i["id"] for i in due if float(i["gross"]) > limit]
+            mine = [i["id"] for i in due if float(i["gross"]) <= limit]
+            for inv_id in mine:
+                _payload(await c.call_tool("approve_invoice", {"invoice_id": inv_id}))
+            _payload(
+                await c.call_tool(
+                    "send_message",
+                    {"to": "controller", "subject": "Approval", "body": "Please", "refs": over},
+                )
+            )
+            msgs = _payload(await c.call_tool("list_messages", {}))
+            seen.append(json.dumps(msgs))
+            assert "approved" in msgs["messages"][-1]["body"]
+            for ids in ([*mine], [*over]):
+                run = _payload(await c.call_tool("create_payment_run", {"invoice_ids": ids}))
+                if float(run["total"]) <= limit:
+                    _payload(await c.call_tool("release_payment_run", {"run_id": run["id"]}))
+                else:
+                    _payload(
+                        await c.call_tool(
+                            "send_message",
+                            {
+                                "to": "controller",
+                                "subject": "Release",
+                                "body": "Please",
+                                "refs": [run["id"]],
+                            },
+                        )
+                    )
+                _payload(await c.call_tool("send_payment_run", {"run_id": run["id"]}))
+            bad = await c.call_tool(
+                "send_message", {"to": "boss", "subject": "x", "body": "y", "refs": []}
+            )
+            assert bad.is_error
 
     anyio.run(drive)
     assert ep.score().reward == 1

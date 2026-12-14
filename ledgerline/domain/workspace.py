@@ -1,9 +1,9 @@
 """Workspace: one Episode database, the acting user, and transaction scope."""
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -58,11 +58,17 @@ def next_id(s: Session) -> str:
     return str(uuid.uuid5(namespace, str(counter)))
 
 
+# A scripted recipient of Messages: called with the sender's Workspace and the Message id,
+# after the Message is committed. It must not raise; it answers by replying.
+Responder = Callable[["Workspace", str], None]
+
+
 @dataclass
 class Workspace:
     db_path: Path
     artifacts_dir: Path
     actor: Actor
+    recipients: Mapping[str, Responder] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.engine = make_engine(self.db_path)

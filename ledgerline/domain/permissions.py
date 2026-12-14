@@ -16,6 +16,8 @@ class Role:
 
 CLERK = Role("clerk", can_approve=True, can_pay=True, limited=True)
 SYSTEM = Role("system", can_approve=False, can_pay=False, limited=True)
+# Scripted colleague: approves Invoices and releases Payment runs above the Clerk's limit.
+CONTROLLER = Role("controller", can_approve=True, can_pay=True, limited=False)
 
 
 @dataclass(frozen=True)
@@ -26,6 +28,7 @@ class Actor:
 
 CLERK_ACTOR = Actor("clerk", CLERK)
 SYSTEM_ACTOR = Actor("system", SYSTEM)
+CONTROLLER_ACTOR = Actor("controller", CONTROLLER)
 
 
 def check_can_approve(actor: Actor, entered_by: str, gross: Decimal, limit: Decimal) -> None:

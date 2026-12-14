@@ -4,7 +4,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from ledgerline.domain.permissions import CLERK_ACTOR
+from ledgerline.actors import clerk_workspace
 from ledgerline.domain.workspace import Workspace
 from ledgerline.mcp.tools import ClerkTools
 from ledgerline.seed.generator import generate
@@ -45,7 +45,7 @@ class Episode:
         return cls(TASKS[task_name], manifest.seed, EpisodePaths(db_path))
 
     def workspace(self) -> Workspace:
-        return Workspace(self.db_path, self.artifacts_dir, CLERK_ACTOR)
+        return clerk_workspace(self.db_path, self.artifacts_dir)
 
     def tools(self) -> ClerkTools:
         return ClerkTools(self.workspace())

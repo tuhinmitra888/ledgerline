@@ -1,4 +1,5 @@
-"""Property: any sequence of domain actions keeps Invariants 1-5 (and 7).
+"""Property: any sequence of domain actions, including requests the Controller answers,
+keeps Invariants 1-5 (and 7).
 
 Actions are drawn at random and may be invalid; invalid ones must be rejected with a
 DomainError and leave the database exactly as it was (atomic actions).
@@ -14,9 +15,10 @@ from hypothesis import HealthCheck, event, given, settings
 from hypothesis import strategies as st
 from sqlalchemy import select
 
+from ledgerline.actors import clerk_workspace
 from ledgerline.domain.errors import DomainError
+from ledgerline.domain.messages import MessageService
 from ledgerline.domain.models import Invoice, PaymentRun
-from ledgerline.domain.permissions import CLERK_ACTOR
 from ledgerline.domain.services import ApprovalService, PaymentService
 from ledgerline.domain.workspace import Workspace, clock
 from ledgerline.harness.hashing import db_hash
@@ -38,6 +40,7 @@ action = st.one_of(
     st.tuples(st.just("release"), st.integers(0, 10), st.booleans()),
     st.tuples(st.just("send"), st.integers(0, 10), st.booleans()),
     st.tuples(st.just("chain"), st.integers(0, 40)),
+    st.tuples(st.just("escalate"), st.integers(0, 40), st.booleans()),
 )
 
 
@@ -102,6 +105,12 @@ def _apply(ws: Workspace, act: tuple[object, ...]) -> None:
         case ("send", int(n), bool(valid)) if runs:
             pool = by_status["released"] if valid and by_status["released"] else runs
             PaymentService(ws).send_payment_run(pool[n % len(pool)])
+        case ("escalate", int(n), bool(run)):
+            # Ask the Controller about an invoice or a payment run (the Controller acts).
+            pool = runs if run and runs else invoices
+            MessageService(ws).send_message(
+                "controller", "Request", "Please", [pool[n % len(pool)]]
+            )
         case _:
             pass
 
@@ -118,7 +127,7 @@ def test_any_action_sequence_keeps_invariants(
         paths = EpisodePaths(Path(tmp) / "episode.db")
         shutil.copyfile(src.db, paths.db)
         shutil.copytree(src.artifacts, paths.artifacts)
-        ws = Workspace(paths.db, paths.artifacts, CLERK_ACTOR)
+        ws = clerk_workspace(paths.db, paths.artifacts)
         try:
             for act in _expand(actions):
                 before = db_hash(paths.db, paths.artifacts)

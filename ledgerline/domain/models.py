@@ -202,3 +202,18 @@ class Artifact(Base):
     filename: Mapped[str] = mapped_column(String(128))
     sha256: Mapped[str] = mapped_column(String(64))
     run_id: Mapped[str] = mapped_column(ForeignKey("payment_run.id"))
+
+
+class Message(Base):
+    """A Message between the Clerk and a scripted colleague or Supplier. refs is a JSON list."""
+
+    __tablename__ = "message"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    seq: Mapped[int] = mapped_column(Integer, unique=True)
+    business_date: Mapped[date] = mapped_column(Date)
+    sender: Mapped[str] = mapped_column(String(32))
+    recipient: Mapped[str] = mapped_column(String(32))
+    subject: Mapped[str] = mapped_column(String(140))
+    body: Mapped[str] = mapped_column(Text)
+    refs: Mapped[str] = mapped_column(Text)
+    in_reply_to: Mapped[str | None] = mapped_column(String(36), nullable=True)

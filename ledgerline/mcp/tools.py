@@ -2,6 +2,7 @@
 
 from datetime import date
 
+from ledgerline.domain.messages import MessageService
 from ledgerline.domain.services import (
     ApprovalService,
     InvoiceService,
@@ -12,6 +13,8 @@ from ledgerline.domain.views import (
     InvoiceDetail,
     InvoiceList,
     InvoiceSummary,
+    MessageList,
+    MessageView,
     PaymentRunView,
     SupplierDetail,
 )
@@ -44,3 +47,9 @@ class ClerkTools:
 
     def send_payment_run(self, run_id: str) -> PaymentRunView:
         return PaymentService(self.ws).send_payment_run(run_id)
+
+    def send_message(self, to: str, subject: str, body: str, refs: list[str]) -> MessageView:
+        return MessageService(self.ws).send_message(to, subject, body, refs)
+
+    def list_messages(self) -> MessageList:
+        return MessageService(self.ws).list_messages()

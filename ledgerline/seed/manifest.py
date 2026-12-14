@@ -19,3 +19,5 @@ class Manifest(BaseModel):
     business_date: date
     scenarios: list[str]
     payable_invoices: list[PayableInvoiceFact] = []
+    # Payable Invoices above the Clerk's Approval limit: only the Controller may approve them.
+    over_limit_refs: list[str] = []

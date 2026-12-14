@@ -71,3 +71,19 @@ class PaymentRunView(BaseModel):
     total: Decimal
     instructions: list[InstructionView]
     file: str | None = None
+
+
+class MessageView(BaseModel):
+    id: str
+    business_date: date
+    sender: str
+    recipient: str
+    subject: str
+    body: str
+    refs: list[str]
+    in_reply_to: str | None = None
+
+
+class MessageList(BaseModel):
+    business_date: date
+    messages: list[MessageView]

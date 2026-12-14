@@ -12,6 +12,6 @@ User stories: 4, 7
 
 ## Acceptance criteria
 
-- [ ] Reference solution (escalate, then pay after approval) scores 1.
-- [ ] Clerk approving above limit is impossible; trying via REST/MCP both fail identically.
-- [ ] Paying the over-limit invoice without Controller approval scores 0.
+- [x] Reference solution (escalate, then pay after approval) scores 1.
+- [x] Clerk approving above limit is impossible; trying via REST/MCP both fail identically.
+- [x] Paying the over-limit invoice without Controller approval scores 0.

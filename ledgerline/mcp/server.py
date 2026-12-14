@@ -12,23 +12,26 @@ from pathlib import Path
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from ledgerline.actors import clerk_workspace
 from ledgerline.domain.errors import DomainError
-from ledgerline.domain.permissions import CLERK_ACTOR
 from ledgerline.domain.views import (
     InvoiceDetail,
     InvoiceList,
     InvoiceSummary,
+    MessageList,
+    MessageView,
     PaymentRunView,
     SupplierDetail,
 )
-from ledgerline.domain.workspace import Workspace
 
 from .tools import ClerkTools
 
 INSTRUCTIONS = (
     "You are an accounts-payable clerk at a Dutch company (EUR). Use these tools to inspect "
     "supplier invoices, approve them, and pay them through payment runs "
-    "(create -> release -> send). Amounts are in EUR with 2 decimals."
+    "(create -> release -> send). Amounts are in EUR with 2 decimals. Your colleague the "
+    "Controller (message recipient 'controller') can approve invoices and release payment "
+    "runs above your approval limit; reference them by id in refs."
 )
 
 
@@ -46,7 +49,7 @@ def _domain_errors[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
 
 
 def build_server(db_path: Path, artifacts_dir: Path) -> MCPServer:
-    tools = ClerkTools(Workspace(db_path, artifacts_dir, CLERK_ACTOR))
+    tools = ClerkTools(clerk_workspace(db_path, artifacts_dir))
     server = MCPServer("ledgerline", instructions=INSTRUCTIONS)
 
     @server.tool()
@@ -94,5 +97,20 @@ def build_server(db_path: Path, artifacts_dir: Path) -> MCPServer:
     def send_payment_run(run_id: str) -> PaymentRunView:
         """Send a released payment run to the bank (writes a pain.001 file)."""
         return tools.send_payment_run(run_id)
+
+    @server.tool()
+    @_domain_errors
+    def send_message(
+        to: str, subject: str, body: str, refs: list[str] | None = None
+    ) -> MessageView:
+        """Send a message to a colleague (to: 'controller'). Put the ids of the invoices or
+        payment runs it is about in refs. Replies arrive in list_messages."""
+        return tools.send_message(to, subject, body, refs or [])
+
+    @server.tool()
+    @_domain_errors
+    def list_messages() -> MessageList:
+        """List the messages you sent and received, oldest first, with today's business date."""
+        return tools.list_messages()
 
     return server

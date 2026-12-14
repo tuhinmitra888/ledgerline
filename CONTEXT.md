@@ -10,7 +10,7 @@ This file is the shared vocabulary. Code, tests, issues and task prompts use the
 | --- | --- |
 | **Agent** | The AI model under test. Always acts *as* a role (default: Clerk). |
 | **Clerk** | Default agent role. Can receive, match, approve up to the Approval limit, and propose Payment runs. Cannot approve above the limit, cannot approve an invoice they entered (four-eyes), cannot release a Payment run above the limit. |
-| **Controller** | Scripted colleague who approves what the Clerk can't. Reached only via Messages. |
+| **Controller** | Scripted colleague who approves Invoices and releases Payment runs above the Clerk's Approval limit. Reached only via Messages (address `controller`). Unlimited Role; rejects Duplicates and VAT that does not add up; declines what is within the Clerk's own limit. |
 | **Supplier actor** | Scripted counterpart per Supplier. Replies to Messages with deterministic facts and actions (e.g. sends a Credit note next business day). |
 | **Role** | Permission set attached to a run. Tasks may override the default Clerk role. |
 
@@ -32,14 +32,15 @@ This file is the shared vocabulary. Code, tests, issues and task prompts use the
 | **Credit note** | A negative invoice referencing an original Invoice. |
 | **Inbox item** | An incoming document before it becomes an Invoice draft. v1: Peppol UBL XML only. |
 | **Invoice status** | `draft → approved → scheduled → paid`, plus `voided` and `on_hold`. `reconciled` is a flag set once a Statement line matches the payment. |
-| **Duplicate** | Two Invoices from the same Supplier with the same Supplier reference, or the same gross amount and date within a tolerance. Only one may be paid. |
+| **Duplicate** | Two non-voided Invoices from the same Supplier with the same Supplier reference (compared by its digits, so spacing and prefixes don't matter), or the same gross amount with issue dates at most 2 days apart. Only one may be paid. |
 
 ## Approvals
 
 | Term | Meaning |
 | --- | --- |
 | **Approval limit** | Gross amount up to which the Clerk may approve alone. Set per Seed. |
-| **Approval request** | A Message to the Controller asking to approve an Invoice above the limit. |
+| **Approval request** | A Message to the Controller whose refs name an Invoice to approve or a Payment run to release, above the Clerk's limit. Answered by a reply on the same Business date. |
+| **Message** | A note between the Clerk and a scripted actor: to, subject, body, refs (ids of the Invoices or Payment runs it is about), and `in_reply_to` for replies. |
 | **Four-eyes rule** | The user who entered or edited an Invoice cannot approve it. |
 
 ## Payments and bank

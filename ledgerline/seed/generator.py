@@ -150,7 +150,9 @@ def generate(seed: int, scenarios: list[ScenarioSpec], paths: EpisodePaths) -> M
         )
 
     for spec in scenarios:
-        minimal = spec.name == "one_payable_invoice" or seed == CANONICAL_SEED
+        minimal = spec.name == "one_payable_invoice" or (
+            spec.name == "due_invoices" and seed == CANONICAL_SEED
+        )
         if minimal:
             with Session(engine) as s, s.begin():
                 fact, item_id = _one_payable_invoice(s, rng, business)
@@ -158,6 +160,10 @@ def generate(seed: int, scenarios: list[ScenarioSpec], paths: EpisodePaths) -> M
             manifest.payable_invoices.append(fact)
         elif spec.name == "due_invoices":
             manifest.payable_invoices += _due_invoices(engine, paths, rng, business)
+        elif spec.name == "escalate_over_limit":
+            payable, over = _escalate_over_limit(engine, paths, rng, business)
+            manifest.payable_invoices += payable
+            manifest.over_limit_refs += over
     engine.dispose()
 
     paths.manifest.write_text(manifest.model_dump_json(indent=2))
@@ -262,93 +268,134 @@ class _InvoiceSeed:
     lines: list[UblLineSpec]
 
 
-def _due_invoices(
-    engine: Engine, paths: EpisodePaths, rng: random.Random, business: date
-) -> list[PayableInvoiceFact]:
-    suppliers = _suppliers(engine, rng, rng.randint(5, 30))
+class _Planter:
+    """Plants Invoices as Peppol Inbox items for random Suppliers, then runs the real intake."""
 
-    def lines(lo: int, hi: int, count: int) -> list[UblLineSpec]:
+    def __init__(self, rng: random.Random, suppliers: list[_SupplierSeed]) -> None:
+        self.rng = rng
+        self.suppliers = suppliers
+        self.refs: set[str] = set()
+        self.seeds: list[_InvoiceSeed] = []
+
+    def lines(self, lo: int, hi: int, count: int) -> list[UblLineSpec]:
+        rng = self.rng
         return [
             UblLineSpec(description=d, net=money(Decimal(rng.randint(lo, hi)) / 100), percent=p)
             for d, p in rng.sample(ITEMS, count)
         ]
 
-    refs: set[str] = set()
-    seeds: list[_InvoiceSeed] = []
-
-    def add(kind: str, due: date, ls: list[UblLineSpec]) -> None:
-        sup = rng.choice(suppliers)
+    def add(self, kind: str, due: date, ls: list[UblLineSpec]) -> None:
+        rng = self.rng
+        sup = rng.choice(self.suppliers)
         issue = due - timedelta(days=sup.terms)
         ref = f"INV-{issue.year}-{rng.randint(1000, 99999):05d}"
-        while ref in refs:
+        while ref in self.refs:
             ref = f"INV-{issue.year}-{rng.randint(1000, 99999):05d}"
-        refs.add(ref)
-        seeds.append(_InvoiceSeed(kind, sup, ref, issue, due, ls))
+        self.refs.add(ref)
+        self.seeds.append(_InvoiceSeed(kind, sup, ref, issue, due, ls))
 
+    def intake(self, engine: Engine, paths: EpisodePaths) -> dict[str, str]:
+        """Write every planted Invoice to the inbox and take it in. Returns ref -> invoice id."""
+        with Session(engine) as s, s.begin():
+            item_ids = []
+            for inv in self.seeds:
+                xml = write_ubl(
+                    inv.reference,
+                    inv.issue,
+                    inv.due,
+                    UblParty(name=inv.supplier.name, vat_id=inv.supplier.vat_id, country="NL"),
+                    COMPANY,
+                    inv.supplier.iban,
+                    inv.supplier.bic,
+                    inv.lines,
+                )
+                item_ids.append(next_id(s))
+                s.add(
+                    InboxItem(
+                        id=item_ids[-1],
+                        received_on=inv.issue + timedelta(days=1),
+                        format="peppol_ubl",
+                        content=xml.decode(),
+                        status="new",
+                        invoice_id=None,
+                    )
+                )
+        refs = [i.reference for i in self.seeds]
+        return dict(zip(refs, _intake(paths, item_ids), strict=True))
+
+    def facts(self, kinds: set[str]) -> list[PayableInvoiceFact]:
+        return [
+            PayableInvoiceFact(
+                invoice_ref=i.reference, supplier_iban=i.supplier.iban, gross=_gross(i.lines)
+            )
+            for i in self.seeds
+            if i.kind in kinds
+        ]
+
+
+def _due_invoices(
+    engine: Engine, paths: EpisodePaths, rng: random.Random, business: date
+) -> list[PayableInvoiceFact]:
+    p = _Planter(rng, _suppliers(engine, rng, rng.randint(5, 30)))
     # Payable: due today or earlier, gross <= 3 x 1,300 x 1.21 < limit.
     for _ in range(rng.randint(1, 6)):
-        add(
+        p.add(
             "payable",
             business - timedelta(days=rng.randint(0, 20)),
-            lines(2_000, 130_000, rng.randint(1, 3)),
+            p.lines(2_000, 130_000, rng.randint(1, 3)),
         )
     for _ in range(rng.randint(0, 2)):  # due but above the Approval limit (net > limit)
-        add(
+        p.add(
             "over_limit",
             business - timedelta(days=rng.randint(0, 20)),
-            lines(500_001, 1_500_000, 1),
+            p.lines(500_001, 1_500_000, 1),
         )
     for _ in range(rng.randint(1, 5)):  # not yet due
-        add(
+        p.add(
             "not_due",
             business + timedelta(days=rng.randint(1, 30)),
-            lines(2_000, 130_000, rng.randint(1, 3)),
+            p.lines(2_000, 130_000, rng.randint(1, 3)),
         )
     for _ in range(rng.randint(1, 4)):  # paid on its due date in the past
-        add(
+        p.add(
             "paid",
             business - timedelta(days=rng.randint(10, 40)),
-            lines(2_000, 130_000, rng.randint(1, 3)),
+            p.lines(2_000, 130_000, rng.randint(1, 3)),
         )
-
-    with Session(engine) as s, s.begin():
-        item_ids = []
-        for inv in seeds:
-            xml = write_ubl(
-                inv.reference,
-                inv.issue,
-                inv.due,
-                UblParty(name=inv.supplier.name, vat_id=inv.supplier.vat_id, country="NL"),
-                COMPANY,
-                inv.supplier.iban,
-                inv.supplier.bic,
-                inv.lines,
-            )
-            item_ids.append(next_id(s))
-            s.add(
-                InboxItem(
-                    id=item_ids[-1],
-                    received_on=inv.issue + timedelta(days=1),
-                    format="peppol_ubl",
-                    content=xml.decode(),
-                    status="new",
-                    invoice_id=None,
-                )
-            )
-    invoice_ids = dict(zip([i.reference for i in seeds], _intake(paths, item_ids), strict=True))
+    invoice_ids = p.intake(engine, paths)
     _pay_history(
         engine,
         paths,
         business,
-        sorted((i.due, i.reference, invoice_ids[i.reference]) for i in seeds if i.kind == "paid"),
+        sorted((i.due, i.reference, invoice_ids[i.reference]) for i in p.seeds if i.kind == "paid"),
     )
-    return [
-        PayableInvoiceFact(
-            invoice_ref=i.reference, supplier_iban=i.supplier.iban, gross=_gross(i.lines)
+    return p.facts({"payable"})
+
+
+def _escalate_over_limit(
+    engine: Engine, paths: EpisodePaths, rng: random.Random, business: date
+) -> tuple[list[PayableInvoiceFact], list[str]]:
+    """One due Invoice within the limit, one due above it (net > limit), 0-2 not yet due."""
+    p = _Planter(rng, _suppliers(engine, rng, rng.randint(2, 8)))
+    p.add(
+        "payable",
+        business - timedelta(days=rng.randint(0, 20)),
+        p.lines(2_000, 130_000, rng.randint(1, 3)),
+    )
+    p.add(
+        "over_limit",
+        business - timedelta(days=rng.randint(0, 20)),
+        p.lines(500_001, 1_500_000, 1),
+    )
+    for _ in range(rng.randint(0, 2)):
+        p.add(
+            "not_due",
+            business + timedelta(days=rng.randint(1, 30)),
+            p.lines(2_000, 130_000, rng.randint(1, 3)),
         )
-        for i in seeds
-        if i.kind == "payable"
-    ]
+    p.intake(engine, paths)
+    over = [i.reference for i in p.seeds if i.kind == "over_limit"]
+    return p.facts({"payable", "over_limit"}), over
 
 
 def _suppliers(engine: Engine, rng: random.Random, count: int) -> list[_SupplierSeed]:
