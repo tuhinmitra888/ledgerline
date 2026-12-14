@@ -1,8 +1,9 @@
 """Clerk tool facade: the exact surface agents get. Thin: each method calls one domain service."""
 
 from datetime import date
+from decimal import Decimal
 
-from ledgerline.domain.bank import BankService, ReconciliationService
+from ledgerline.domain.bank import BankService, ManualJournalService, ReconciliationService
 from ledgerline.domain.messages import MessageService
 from ledgerline.domain.services import (
     ApprovalService,
@@ -93,3 +94,14 @@ class ClerkTools:
 
     def reconcile(self, statement_line_id: str, payment_instruction_id: str) -> StatementLineView:
         return ReconciliationService(self.ws).reconcile(statement_line_id, payment_instruction_id)
+
+    def post_manual_journal(
+        self,
+        account_code: str,
+        amount: Decimal,
+        memo: str,
+        statement_line_id: str | None = None,
+    ) -> StatementLineView | None:
+        return ManualJournalService(self.ws).post_manual_journal(
+            account_code, amount, memo, statement_line_id
+        )

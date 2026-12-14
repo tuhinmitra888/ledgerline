@@ -53,8 +53,24 @@ class PaymentReconciled:
     instruction: PaymentInstruction
 
 
+@dataclass(frozen=True)
+class ManualJournal:
+    """The agent's own entry: Dr account / Cr Bank for money the bank took (fees, small
+    differences). Optionally for one Statement line."""
+
+    account: str
+    amount: Decimal
+    memo: str
+    line: StatementLine | None
+
+
 PostingAction = (
-    InvoiceApproved | InvoiceVoided | CreditNoteApplied | PaymentSent | PaymentReconciled
+    InvoiceApproved
+    | InvoiceVoided
+    | CreditNoteApplied
+    | PaymentSent
+    | PaymentReconciled
+    | ManualJournal
 )
 
 
@@ -128,6 +144,9 @@ def _rule(action: PostingAction) -> tuple[str, str, str, list[_Line]]:
                 _Line(acc.BANK, ZERO, ins.amount, ins.supplier_id, ins.invoice_id),
             ]
             return "reconcile", line.id, f"Reconcile payment {ins.end_to_end_id}", lines
+        case ManualJournal(account=account, amount=amount, memo=memo, line=line):
+            lines = [_Line(account, amount, ZERO), _Line(acc.BANK, ZERO, amount)]
+            return "manual_journal", line.id if line is not None else "", memo, lines
 
 
 def post(s: Session, action: PostingAction) -> JournalEntry:

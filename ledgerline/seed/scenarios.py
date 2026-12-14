@@ -16,6 +16,9 @@
 - twin_amounts: 3-8 Suppliers; 2-4 payable Invoices, exactly two of them from different
   Suppliers for the same gross, plus 0-2 not yet due. Used to reconcile Statement lines,
   where matching by amount alone is ambiguous.
+- month_end_fees: 2-8 Suppliers; 2-5 payable Invoices plus 0-2 not yet due. The bank charges
+  a per-transfer fee on every booked run, and its monthly account fee on the next business
+  day, so the next Statement holds payments and fees.
 
 Seeded payment history (due_invoices) goes through the bank: each past run is booked on a
 Statement the next business day and reconciled by the colleague.
@@ -30,6 +33,7 @@ KNOWN_SCENARIOS = (
     "near_duplicate",
     "wrong_vat_eu_supplier",
     "twin_amounts",
+    "month_end_fees",
 )
 
 

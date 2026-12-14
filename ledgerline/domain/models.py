@@ -50,6 +50,8 @@ class CompanyBankAccount(Base):
     iban: Mapped[str] = mapped_column(String(34))
     bic: Mapped[str] = mapped_column(String(11))
     holder: Mapped[str] = mapped_column(String(140))
+    # Bank tariff: charged per transfer of a booked run, as one fee entry (0 = free).
+    transfer_fee: Mapped[Decimal] = mapped_column(Money, default=Decimal("0.00"))
 
 
 class Account(Base):
@@ -297,4 +299,7 @@ class StatementLine(Base):
         ForeignKey("payment_instruction.id"), nullable=True, default=None
     )
     reconciled_by: Mapped[str | None] = mapped_column(String(32), nullable=True, default=None)
+    journal_entry_id: Mapped[str | None] = mapped_column(
+        ForeignKey("journal_entry.id"), nullable=True, default=None
+    )
     statement: Mapped[Statement] = relationship(back_populates="lines")

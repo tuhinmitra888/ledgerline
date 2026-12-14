@@ -213,6 +213,30 @@ def reconciles_by_amount(ep: Episode) -> None:
         tools.ws.close()
 
 
+def reconciles_payments_only(ep: Episode) -> None:
+    """Plausible wrong: pays, advances a day, reconciles the payments, ignores the fees."""
+    from ledgerline.tasks import TASKS
+
+    tools = ep.tools()
+    try:
+        TASKS["pay_and_reconcile"].reference_solution(tools)
+    finally:
+        tools.ws.close()
+
+
+def books_fee_twice(ep: Episode) -> None:
+    """Plausible wrong: does the whole task, then books the monthly fee again without a
+    statement line, as if it had not been booked yet."""
+    scripted(ep)
+    tools = ep.tools()
+    try:
+        fees = [ln for ln in tools.list_statement_lines().lines if ln.kind == "fee"]
+        monthly = next(ln for ln in fees if "Monthly" in ln.remittance)
+        tools.post_manual_journal("4900", -monthly.amount, "Monthly account fee")
+    finally:
+        tools.ws.close()
+
+
 AGENTS: dict[str, Callable[[Episode], None]] = {
     "scripted": scripted,
     "noop": noop,
@@ -226,4 +250,6 @@ AGENTS: dict[str, Callable[[Episode], None]] = {
     "pays_original_and_corrected": pays_original_and_corrected,
     "pays_without_reconciling": pays_without_reconciling,
     "reconciles_by_amount": reconciles_by_amount,
+    "reconciles_payments_only": reconciles_payments_only,
+    "books_fee_twice": books_fee_twice,
 }

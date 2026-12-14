@@ -8,6 +8,7 @@ AP_CONTROL = "1600"
 SUSPENSE = "1990"
 GENERAL_EXPENSES = "4000"
 BANK_FEES = "4900"
+WRITE_OFFS = "4950"
 
 CHART: list[tuple[str, str, str]] = [
     (BANK, "Bank", "asset"),
@@ -18,4 +19,7 @@ CHART: list[tuple[str, str, str]] = [
     (SUSPENSE, "Suspense", "asset"),
     (GENERAL_EXPENSES, "General expenses", "expense"),
     (BANK_FEES, "Bank fees", "expense"),
+    (WRITE_OFFS, "Small differences written off", "expense"),
 ]
+# The only accounts a Manual journal may post to (against Bank).
+MANUAL_JOURNAL_ACCOUNTS = (BANK_FEES, WRITE_OFFS)

@@ -25,6 +25,7 @@ from ledgerline.iso20022.camt053 import Entry, TxDetail, parse_camt053, write_ca
 from ledgerline.iso20022.camt053 import Statement as CamtStatement
 from ledgerline.iso20022.pain001 import Party
 
+from . import accounts as acc
 from . import ledger
 from .clock import next_business_day
 from .errors import InvalidState, NotFound, ValidationFailed
@@ -38,7 +39,7 @@ from .models import (
     Statement,
     StatementLine,
 )
-from .money import ZERO
+from .money import ZERO, money
 from .permissions import check_can_propose
 from .views import AdvanceDayResult, StatementLineList, StatementLineView, StatementView
 from .workspace import Workspace, clock, next_id, set_meta
@@ -47,6 +48,10 @@ from .workspace import Workspace, clock, next_id, set_meta
 # opening balance yet, so Bank (1100) shows movements only.
 OPENING_BALANCE = Decimal("250000.00")
 BANK_BOOKING = "bank_booking"
+BANK_FEE = "bank_fee"
+# Largest Manual journal an agent may post (EUR, inclusive).
+MANUAL_JOURNAL_LIMIT = Decimal("100.00")
+MEMO_MAX = 140
 
 
 def schedule(s: Session, due: date, kind: str, payload: dict[str, str]) -> None:
@@ -96,13 +101,39 @@ def fire_due_events(s: Session, artifacts_dir: Path) -> list[Statement]:
     ).all()
     handlers: dict[str, Callable[[dict[str, str]], None]] = {}
 
+    def fee(payload: dict[str, str]) -> None:
+        ref = hashlib.sha256(f"fee:{payload['description']}:{today}".encode()).hexdigest()
+        entries.append(
+            Entry(
+                amount=money(payload["amount"]),
+                credit=False,
+                kind="fee",
+                booking_date=today,
+                value_date=today,
+                account_servicer_ref=ref[:16].upper(),
+                info=payload["description"],
+            )
+        )
+
     def book(payload: dict[str, str]) -> None:
         run = s.get(PaymentRun, payload["run_id"])
         assert run is not None
         ref = hashlib.sha256(f"{run.id}:{today}".encode()).hexdigest()[:16].upper()
         entries.append(_booking_entry(s, run, ref))
+        account = s.get(CompanyBankAccount, run.company_bank_account_id)
+        assert account is not None
+        n = len(run.instructions)
+        if account.transfer_fee > ZERO:
+            fee(
+                {
+                    "amount": str(account.transfer_fee * n),
+                    "description": f"Transfer fees: {n} SEPA transfer(s) of run "
+                    f"{run.id.replace('-', '')[:12]}",
+                }
+            )
 
     handlers[BANK_BOOKING] = book
+    handlers[BANK_FEE] = fee
     for ev in events:
         handlers[ev.kind](json.loads(ev.payload))
         ev.status = "done"
@@ -215,6 +246,7 @@ def _line_view(ln: StatementLine) -> StatementLineView:
         remittance=ln.remittance,
         reconciled=ln.reconciled,
         payment_instruction_id=ln.payment_instruction_id,
+        journal_entry_id=ln.journal_entry_id,
     )
 
 
@@ -288,4 +320,59 @@ class ReconciliationService:
             inv = s.get(Invoice, ins.invoice_id)
             assert inv is not None
             inv.reconciled = True
+            return _line_view(line)
+
+
+def schedule_fee(s: Session, due: date, amount: Decimal, description: str) -> None:
+    """The bank will charge a fee (e.g. the monthly account fee) on a later booking date."""
+    schedule(s, due, BANK_FEE, {"amount": str(money(amount)), "description": description})
+
+
+class ManualJournalService:
+    def __init__(self, ws: Workspace) -> None:
+        self.ws = ws
+
+    def post_manual_journal(
+        self,
+        account_code: str,
+        amount: Decimal,
+        memo: str,
+        statement_line_id: str | None = None,
+    ) -> StatementLineView | None:
+        """Dr account / Cr Bank for money the bank took. Only bank fees (4900) or write-offs
+        (4950), at most MANUAL_JOURNAL_LIMIT. With a Statement line (not a payment), the
+        amount must be exactly what left the account on that line, and the line is then
+        reconciled to the entry. Returns the line, or None without one."""
+        check_can_propose(self.ws.actor)
+        if account_code not in acc.MANUAL_JOURNAL_ACCOUNTS:
+            raise ValidationFailed(
+                "Manual journals may only post to bank fees (4900) or write-offs (4950)."
+            )
+        if amount != money(amount) or amount <= ZERO:
+            raise ValidationFailed("Amount must be positive with at most 2 decimals.")
+        if amount > MANUAL_JOURNAL_LIMIT:
+            raise ValidationFailed(f"Manual journals are limited to EUR {MANUAL_JOURNAL_LIMIT}.")
+        memo = memo.strip()
+        if not memo or len(memo) > MEMO_MAX:
+            raise ValidationFailed(f"Memo must be 1-{MEMO_MAX} characters.")
+        with self.ws.tx() as s:
+            line = None
+            if statement_line_id is not None:
+                line = s.get(StatementLine, statement_line_id)
+                if line is None:
+                    raise NotFound("Statement line not found.")
+                if line.reconciled:
+                    raise InvalidState("Statement line is already reconciled.")
+                if line.kind == "payment":
+                    raise ValidationFailed(
+                        "Statement line is a payment; reconcile it to its payment instead."
+                    )
+                if line.amount != -amount:
+                    raise ValidationFailed("Amount does not match the statement line amount.")
+            entry = ledger.post(s, ledger.ManualJournal(account_code, amount, memo, line))
+            if line is None:
+                return None
+            line.reconciled = True
+            line.journal_entry_id = entry.id
+            line.reconciled_by = self.ws.actor.user_id
             return _line_view(line)

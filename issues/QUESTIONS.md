@@ -47,3 +47,13 @@ Decisions made without asking on AFK issues (the most conservative option was ta
 8. **New tools:** `list_payment_runs` (instructions now carry their `id`), `advance_day`, `list_statement_lines`, `reconcile`.
 9. **Supplier replies are still same-day** (005 chose this before Advance day existed). Moving them to the next business day would change 005's behaviour; left for a later slice.
 10. **camt.053.001.08 XSD** downloaded unmodified from iso20022.org with the maintainer's OK (see `ledgerline/iso20022/xsd/README.md`).
+
+## 007 — Bank fees manual journal
+
+1. **Threshold EUR 100.00** (inclusive) per Manual journal, for both accounts.
+2. **New account 4950 "Small differences written off"** for write-offs; added to every world's chart.
+3. **Direction.** A Manual journal is always Dr account / Cr Bank (money the bank took). Writing off a small *incoming* difference is not supported in v1.
+4. **Statement line link is optional.** Without one, the journal still credits Bank; that is how a fee can be booked twice, which the verifier catches (`fees_booked`: bank-fees balance must equal the fees in the bank's camt.053 files). A linked line must be unreconciled, not a payment, and match the amount exactly.
+5. **Fee tariff.** `company_bank_account.transfer_fee` (0 in every older world, so their Statements are unchanged) is charged per run as one fee entry: transfers x fee. The monthly account fee is planted by the scenario as a Scheduled event on the next business day; there is no automatic month-end fee yet.
+6. **Scope in tasks with time.** Firing a planted event updates its `status`; `TIME_UPDATABLE` allows that (and `business_date`) in `pay_and_reconcile` and `reconcile_month`.
+7. **No `list_accounts` tool.** The `post_manual_journal` description names the two allowed accounts.

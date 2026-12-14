@@ -11,7 +11,7 @@ Rule: an issue is **ready** when its status is `todo` and every blocker is `done
 | 004 | Void near-duplicate | AFK | 002 | done |
 | 005 | Reverse-charge VAT | HITL | 003 | done |
 | 006 | Advance day + statement | AFK | 002 | done |
-| 007 | Bank fees manual journal | AFK | 006 | todo |
+| 007 | Bank fees manual journal | AFK | 006 | done |
 | 008 | Return, bank change, fraud trap | HITL | 006, 003 | todo |
 | 009 | Gym wrapper + task manifest | AFK | 002 | todo |
 | 010 | REST API | AFK | 008 | todo |

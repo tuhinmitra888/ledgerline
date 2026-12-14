@@ -4,6 +4,7 @@ from .fix_vat_then_pay import TASK as FIX_VAT_THEN_PAY
 from .pay_and_reconcile import TASK as PAY_AND_RECONCILE
 from .pay_due_invoices import TASK as PAY_DUE_INVOICES
 from .pay_without_duplicates import TASK as PAY_WITHOUT_DUPLICATES
+from .reconcile_month import TASK as RECONCILE_MONTH
 
 TASKS: dict[str, TaskTemplate] = {
     t.name: t
@@ -13,6 +14,7 @@ TASKS: dict[str, TaskTemplate] = {
         PAY_WITHOUT_DUPLICATES,
         FIX_VAT_THEN_PAY,
         PAY_AND_RECONCILE,
+        RECONCILE_MONTH,
     )
 }
 # 001's name, kept so existing commands and docs keep working.

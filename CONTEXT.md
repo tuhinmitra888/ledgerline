@@ -66,7 +66,8 @@ This file is the shared vocabulary. Code, tests, issues and task prompts use the
 | **Chart of accounts** | ~40 NL-style accounts: AP control, VAT receivable, bank, expense, bank fees, suspense, etc. |
 | **Journal entry** | Balanced set of debit/credit lines with a business date and a source. |
 | **Posting** | Creating a Journal entry. Happens automatically behind domain actions (approve, pay, reconcile). |
-| **Manual journal** | The only Journal entry the agent writes directly; allowed only for bank fees and write-offs under a small threshold. |
+| **Manual journal** | The only Journal entry the agent writes directly: Dr bank fees (4900) or write-offs (4950) / Cr Bank, at most EUR 100.00, with a memo. Linked to a non-payment Statement line, it must equal that line's amount and reconciles it. |
+| **Bank fee** | A fee the bank takes from the Company account: per transfer of a booked run (the account's `transfer_fee`), or a periodic account fee. Its own Statement line of kind `fee`. |
 | **Bank clearing** | Account 1180, payments in transit. Sending a Payment run credits it; Reconciliation (later) moves it to Bank. |
 | **Approval log** | One record per approval: actor, Role, Approval limit at the time, gross. Invariant 5 reads it. |
 | **AP subledger** | Open payable per Supplier. Must equal the AP control account balance. |

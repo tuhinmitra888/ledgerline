@@ -32,6 +32,7 @@ TOOLS = {
     "advance_day",
     "list_statement_lines",
     "reconcile",
+    "post_manual_journal",
 }
 MANIFEST_WORDS = ("manifest", "supplier_iban", "invoice_ref", "is_duplicate", "planted")
 

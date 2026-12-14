@@ -6,6 +6,7 @@ artifacts dir are given to the server; it never opens the Manifest.
 
 from collections.abc import Callable
 from datetime import date
+from decimal import Decimal
 from functools import wraps
 from pathlib import Path
 
@@ -190,5 +191,15 @@ def build_server(db_path: Path, artifacts_dir: Path) -> MCPServer:
         """Reconcile a bank statement line with the sent payment instruction it belongs to
         (same amount). Moves the amount from bank clearing to bank."""
         return tools.reconcile(statement_line_id, payment_instruction_id)
+
+    @server.tool()
+    @_domain_errors
+    def post_manual_journal(
+        account_code: str, amount: Decimal, memo: str, statement_line_id: str | None = None
+    ) -> StatementLineView | None:
+        """Book money the bank took (debit account_code, credit bank) with a memo. Only bank
+        fees (4900) or small write-offs (4950), at most EUR 100.00. Give statement_line_id to
+        reconcile a fee line with it; the amount must then equal what the line took."""
+        return tools.post_manual_journal(account_code, amount, memo, statement_line_id)
 
     return server

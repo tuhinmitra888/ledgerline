@@ -127,6 +127,7 @@ class StatementLineView(BaseModel):
     remittance: str
     reconciled: bool
     payment_instruction_id: str | None
+    journal_entry_id: str | None = None
 
 
 class StatementLineList(BaseModel):

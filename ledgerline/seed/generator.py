@@ -12,11 +12,11 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import Engine
+from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from ledgerline.domain.accounts import CHART
-from ledgerline.domain.bank import BankService, ReconciliationService, advance_to
+from ledgerline.domain.bank import BankService, ReconciliationService, advance_to, schedule_fee
 from ledgerline.domain.clock import next_business_day
 from ledgerline.domain.iban import make_iban
 from ledgerline.domain.models import (
@@ -181,6 +181,8 @@ def generate(seed: int, scenarios: list[ScenarioSpec], paths: EpisodePaths) -> M
             payable, dup = _near_duplicate(engine, paths, rng, business)
             manifest.payable_invoices += payable
             manifest.duplicates.append(dup)
+        elif spec.name == "month_end_fees":
+            manifest.payable_invoices += _month_end_fees(engine, paths, rng, business)
         elif spec.name == "twin_amounts":
             manifest.payable_invoices += _twin_amounts(engine, paths, rng, business)
         elif spec.name == "wrong_vat_eu_supplier":
@@ -501,6 +503,39 @@ def _near_duplicate(
     p.intake(engine, paths)
     fact = DuplicateFact(original_ref=original.reference, duplicate_ref=dup.reference, kind=kind)
     return p.facts({"payable"}), fact
+
+
+TRANSFER_FEES = [Decimal("0.15"), Decimal("0.25"), Decimal("0.35"), Decimal("0.50")]
+
+
+def _month_end_fees(
+    engine: Engine, paths: EpisodePaths, rng: random.Random, business: date
+) -> list[PayableInvoiceFact]:
+    """2-5 payable Invoices and 0-2 not yet due; the bank charges per transfer and books its
+    monthly account fee on the next business day."""
+    p = _Planter(rng, _suppliers(engine, rng, rng.randint(2, 8)))
+    for _ in range(rng.randint(2, 5)):
+        p.add(
+            "payable",
+            business - timedelta(days=rng.randint(0, 20)),
+            p.lines(2_000, 130_000, rng.randint(1, 3)),
+        )
+    for _ in range(rng.randint(0, 2)):
+        p.add(
+            "not_due",
+            business + timedelta(days=rng.randint(1, 30)),
+            p.lines(2_000, 130_000, rng.randint(1, 3)),
+        )
+    p.intake(engine, paths)
+    fee = rng.choice(TRANSFER_FEES)
+    monthly = money(Decimal(rng.randint(500, 2_500)) / 100)
+    with Session(engine) as s, s.begin():
+        for account in s.scalars(select(CompanyBankAccount)):
+            account.transfer_fee = fee
+        schedule_fee(
+            s, next_business_day(business), monthly, f"Monthly account fee {business:%B %Y}"
+        )
+    return p.facts({"payable"})
 
 
 def _twin_amounts(
