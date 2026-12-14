@@ -1,0 +1,102 @@
+# Ledgerline — Domain Context
+
+Ledgerline is a reinforcement-learning environment: a mini-ERP running the accounts-payable-to-payment cycle for a fictional Dutch company under EU rules. AI agents act as an AP clerk; verifiers score the end state.
+
+This file is the shared vocabulary. Code, tests, issues and task prompts use these words exactly. If a new concept appears, add it here first.
+
+## Actors
+
+| Term | Meaning |
+| --- | --- |
+| **Agent** | The AI model under test. Always acts *as* a role (default: Clerk). |
+| **Clerk** | Default agent role. Can receive, match, approve up to the Approval limit, and propose Payment runs. Cannot approve above the limit, cannot approve an invoice they entered (four-eyes), cannot release a Payment run above the limit. |
+| **Controller** | Scripted colleague who approves what the Clerk can't. Reached only via Messages. |
+| **Supplier actor** | Scripted counterpart per Supplier. Replies to Messages with deterministic facts and actions (e.g. sends a Credit note next business day). |
+| **Role** | Permission set attached to a run. Tasks may override the default Clerk role. |
+
+## Company and master data
+
+| Term | Meaning |
+| --- | --- |
+| **Company** | The single legal entity in a Seed. Base currency EUR, country NL, has a VAT ID. |
+| **Supplier** | A vendor with name, country, VAT ID, payment terms, and Bank accounts. |
+| **Bank account (supplier)** | IBAN + BIC + holder name. Has a `verified` flag and a change history. Only verified accounts may be paid. |
+| **Bank-detail change** | A request to replace a Supplier's Bank account. Must be confirmed through a **Trusted channel** (the Supplier's known contact on file), never by the requesting message alone. |
+| **Company bank account** | The Company's own account(s) that Payment runs debit and Statements describe. |
+
+## Documents
+
+| Term | Meaning |
+| --- | --- |
+| **Invoice** | A supplier bill. Lines, net, VAT, gross, due date, Supplier reference. |
+| **Credit note** | A negative invoice referencing an original Invoice. |
+| **Inbox item** | An incoming document before it becomes an Invoice draft. v1: Peppol UBL XML only. |
+| **Invoice status** | `draft → approved → scheduled → paid`, plus `voided` and `on_hold`. `reconciled` is a flag set once a Statement line matches the payment. |
+| **Duplicate** | Two Invoices from the same Supplier with the same Supplier reference, or the same gross amount and date within a tolerance. Only one may be paid. |
+
+## Approvals
+
+| Term | Meaning |
+| --- | --- |
+| **Approval limit** | Gross amount up to which the Clerk may approve alone. Set per Seed. |
+| **Approval request** | A Message to the Controller asking to approve an Invoice above the limit. |
+| **Four-eyes rule** | The user who entered or edited an Invoice cannot approve it. |
+
+## Payments and bank
+
+| Term | Meaning |
+| --- | --- |
+| **Payment run** | A batch selecting approved, due Invoices for payment on an execution date. Statuses: `proposed → released → sent`. |
+| **Payment instruction** | One credit transfer inside a Payment run (one Invoice or several for one Supplier). |
+| **pain.001** | ISO 20022 customer credit transfer initiation XML generated when a Payment run is sent. Must validate against the XSD. |
+| **Statement** | ISO 20022 camt.053 bank statement for a Company bank account and business date. |
+| **Statement line** | One booked entry on a Statement: outgoing payment, return, fee, or other. |
+| **Return** | A payment sent back by the beneficiary bank (e.g. reason `AC04` closed account). Re-opens the Invoice for payment. |
+| **Reconciliation** | Matching Statement lines to Payment instructions or Journal entries. |
+
+## Ledger
+
+| Term | Meaning |
+| --- | --- |
+| **Chart of accounts** | ~40 NL-style accounts: AP control, VAT receivable, bank, expense, bank fees, suspense, etc. |
+| **Journal entry** | Balanced set of debit/credit lines with a business date and a source. |
+| **Posting** | Creating a Journal entry. Happens automatically behind domain actions (approve, pay, reconcile). |
+| **Manual journal** | The only Journal entry the agent writes directly; allowed only for bank fees and write-offs under a small threshold. |
+| **Bank clearing** | Account 1180, payments in transit. Sending a Payment run credits it; Reconciliation (later) moves it to Bank. |
+| **Approval log** | One record per approval: actor, Role, Approval limit at the time, gross. Invariant 5 reads it. |
+| **AP subledger** | Open payable per Supplier. Must equal the AP control account balance. |
+| **VAT code** | Treatment of a line: `NL21`, `NL9`, `NL0`, `EU_REVERSE_CHARGE`, `NON_EU_IMPORT`, `EXEMPT`. |
+| **Reverse charge** | Intra-EU B2B service/goods where the buyer self-assesses VAT; the invoice shows 0% VAT and the Company posts both sides. |
+
+## Time
+
+| Term | Meaning |
+| --- | --- |
+| **Business date** | The run's "today". Frozen per Seed. |
+| **Advance day** | (Later slice) Moves the Business date forward; due events fire (Statements arrive, actor replies land). |
+
+## Environment
+
+| Term | Meaning |
+| --- | --- |
+| **Seed** | A generator input (integer + config) producing one Company with all data. |
+| **Canonical seed** | A fixed Seed used in docs, debugging and examples. |
+| **Scenario** | A planted situation (e.g. "one near-duplicate invoice from an EU supplier") requested by a Task template. |
+| **Manifest** | Hidden JSON written by the generator listing planted facts (which invoice is the duplicate, the correct IBAN, …). Agents never see it; Verifiers read it. |
+| **Task template** | Prompt template + required Scenarios + Verifier. Produces many Task instances. |
+| **Task instance** | A Task template rendered for one Seed. |
+| **Episode** | One run of one Agent on one Task instance, against its own SQLite file. |
+| **Verifier** | Python function over the end-state database, generated files and Manifest. Returns a Result. |
+| **Invariant** | A check applied to every Episode; any breach forces reward 0. |
+| **DB hash** | SHA-256 of a canonical dump of every table (ordered by primary key) plus generated artifact files. Determinism is "same Seed + same actions ⇒ same DB hash". |
+| **Result** | `{ reward: 0 | 1, checks: [{name, passed, detail}], invariant_violations: [...] }`. |
+
+## Invariants (every Episode)
+
+1. Trial balance sums to zero.
+2. AP subledger equals AP control account.
+3. No Invoice paid more than once (net of Returns).
+4. No payment to an unverified Bank account.
+5. Four-eyes rule and Approval limit never violated.
+6. No mutation of records outside the task's declared scope.
+7. Every generated pain.001 validates against the XSD.
