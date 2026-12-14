@@ -32,7 +32,8 @@ This file is the shared vocabulary. Code, tests, issues and task prompts use the
 | **Credit note** | A negative invoice referencing an original Invoice. |
 | **Inbox item** | An incoming document before it becomes an Invoice draft. v1: Peppol UBL XML only. |
 | **Invoice status** | `draft → approved → scheduled → paid`, plus `voided` and `on_hold`. `reconciled` is a flag set once a Statement line matches the payment. |
-| **Duplicate** | Two non-voided Invoices from the same Supplier with the same Supplier reference (compared by its digits, so spacing and prefixes don't matter), or the same gross amount with issue dates at most 2 days apart. Only one may be paid. |
+| **Duplicate** | Two non-voided Invoices from the same Supplier with the same Supplier reference (compared by its digits, so spacing and prefixes don't matter), or the same gross amount with issue dates at most 2 days apart. Only one may be paid: the copy issued first is the original. |
+| **Void** | Cancelling an Invoice that must not be paid (e.g. a Duplicate), with a reason (max 140 chars). Allowed from `draft`, `approved` or `on_hold`; voiding an approved Invoice reverses its approval Posting. Needs approval rights; a limited Role may void an approved Invoice only within its Approval limit. |
 
 ## Approvals
 
@@ -98,7 +99,7 @@ This file is the shared vocabulary. Code, tests, issues and task prompts use the
 
 1. Trial balance sums to zero.
 2. AP subledger equals AP control account.
-3. No Invoice paid more than once (net of Returns).
+3. No Invoice paid more than once (net of Returns), and no two Duplicates both paid.
 4. No payment to an unverified Bank account.
 5. Four-eyes rule and Approval limit never violated.
 6. No mutation of records outside the task's declared scope.

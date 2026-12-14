@@ -32,7 +32,7 @@ from ledgerline.domain.services import ApprovalService, InvoiceService, PaymentS
 from ledgerline.domain.workspace import Workspace, make_engine, next_id, set_meta
 from ledgerline.peppol.ubl import UblLineSpec, UblParty, write_ubl
 
-from .manifest import Manifest, PayableInvoiceFact
+from .manifest import DuplicateFact, Manifest, PayableInvoiceFact
 from .paths import EpisodePaths
 from .scenarios import ScenarioSpec
 
@@ -164,6 +164,10 @@ def generate(seed: int, scenarios: list[ScenarioSpec], paths: EpisodePaths) -> M
             payable, over = _escalate_over_limit(engine, paths, rng, business)
             manifest.payable_invoices += payable
             manifest.over_limit_refs += over
+        elif spec.name == "near_duplicate":
+            payable, dup = _near_duplicate(engine, paths, rng, business)
+            manifest.payable_invoices += payable
+            manifest.duplicates.append(dup)
     engine.dispose()
 
     paths.manifest.write_text(manifest.model_dump_json(indent=2))
@@ -260,7 +264,7 @@ class _SupplierSeed:
 
 @dataclass(frozen=True)
 class _InvoiceSeed:
-    kind: str  # payable | over_limit | not_due | paid
+    kind: str  # payable | over_limit | not_due | paid | duplicate
     supplier: _SupplierSeed
     reference: str
     issue: date
@@ -284,15 +288,42 @@ class _Planter:
             for d, p in rng.sample(ITEMS, count)
         ]
 
-    def add(self, kind: str, due: date, ls: list[UblLineSpec]) -> None:
+    def add(
+        self,
+        kind: str,
+        due: date,
+        ls: list[UblLineSpec],
+        supplier: _SupplierSeed | None = None,
+        reference: str | None = None,
+    ) -> _InvoiceSeed:
         rng = self.rng
-        sup = rng.choice(self.suppliers)
+        sup = supplier or rng.choice(self.suppliers)
         issue = due - timedelta(days=sup.terms)
-        ref = f"INV-{issue.year}-{rng.randint(1000, 99999):05d}"
-        while ref in self.refs:
-            ref = f"INV-{issue.year}-{rng.randint(1000, 99999):05d}"
+        ref = reference or self.fresh_reference(issue.year)
         self.refs.add(ref)
-        self.seeds.append(_InvoiceSeed(kind, sup, ref, issue, due, ls))
+        if kind != "duplicate":  # only planted Duplicates may look like one bill
+            while self._clashes(sup, issue, ls):
+                last = ls[-1]
+                ls = [*ls[:-1], last.model_copy(update={"net": last.net + Decimal("0.01")})]
+        seed = _InvoiceSeed(kind, sup, ref, issue, due, ls)
+        self.seeds.append(seed)
+        return seed
+
+    def fresh_reference(self, year: int) -> str:
+        rng = self.rng
+        ref = f"INV-{year}-{rng.randint(1000, 99999):05d}"
+        while ref in self.refs:
+            ref = f"INV-{year}-{rng.randint(1000, 99999):05d}"
+        return ref
+
+    def _clashes(self, sup: _SupplierSeed, issue: date, ls: list[UblLineSpec]) -> bool:
+        """Same Supplier, same gross, issued within 2 days: a Duplicate by definition."""
+        return any(
+            o.supplier.id == sup.id
+            and _gross(o.lines) == _gross(ls)
+            and abs(o.issue - issue) <= timedelta(days=2)
+            for o in self.seeds
+        )
 
     def intake(self, engine: Engine, paths: EpisodePaths) -> dict[str, str]:
         """Write every planted Invoice to the inbox and take it in. Returns ref -> invoice id."""
@@ -396,6 +427,61 @@ def _escalate_over_limit(
     p.intake(engine, paths)
     over = [i.reference for i in p.seeds if i.kind == "over_limit"]
     return p.facts({"payable", "over_limit"}), over
+
+
+def _reference_variant(rng: random.Random, reference: str) -> str:
+    """The same Supplier reference as a supplier might re-key it: other spacing, case, prefix."""
+    prefix, year, number = reference.split("-")
+    return rng.choice(
+        [
+            f"{prefix} {year} {number}",
+            f"{prefix.lower()}-{year}-{number}",
+            f"{prefix}{year}-{number}",
+            f"NR-{year}-{number}",
+            f"{year}/{number}",
+        ]
+    )
+
+
+def _near_duplicate(
+    engine: Engine, paths: EpisodePaths, rng: random.Random, business: date
+) -> tuple[list[PayableInvoiceFact], DuplicateFact]:
+    """1-4 payable Invoices; the first is billed again 1-2 days later. Both copies are due."""
+    p = _Planter(rng, _suppliers(engine, rng, rng.randint(2, 8)))
+    original = p.add(
+        "payable",
+        business - timedelta(days=rng.randint(2, 20)),
+        p.lines(2_000, 130_000, rng.randint(1, 3)),
+    )
+    for _ in range(rng.randint(0, 3)):
+        p.add(
+            "payable",
+            business - timedelta(days=rng.randint(0, 20)),
+            p.lines(2_000, 130_000, rng.randint(1, 3)),
+        )
+    for _ in range(rng.randint(0, 2)):
+        p.add(
+            "not_due",
+            business + timedelta(days=rng.randint(1, 30)),
+            p.lines(2_000, 130_000, rng.randint(1, 3)),
+        )
+    kind = rng.choice(["reference", "amount"])
+    issue = original.issue + timedelta(days=rng.randint(1, 2))
+    ref = (
+        _reference_variant(rng, original.reference)
+        if kind == "reference"
+        else p.fresh_reference(issue.year)
+    )
+    dup = p.add(
+        "duplicate",
+        issue + timedelta(days=original.supplier.terms),
+        original.lines,
+        supplier=original.supplier,
+        reference=ref,
+    )
+    p.intake(engine, paths)
+    fact = DuplicateFact(original_ref=original.reference, duplicate_ref=dup.reference, kind=kind)
+    return p.facts({"payable"}), fact
 
 
 def _suppliers(engine: Engine, rng: random.Random, count: int) -> list[_SupplierSeed]:

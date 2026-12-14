@@ -40,6 +40,15 @@ def check_can_approve(actor: Actor, entered_by: str, gross: Decimal, limit: Deci
         raise PermissionDenied("Invoice gross exceeds your approval limit.")
 
 
+def check_can_void(actor: Actor, status: str, gross: Decimal, limit: Decimal) -> None:
+    """Voiding needs approval rights. Voiding an approved Invoice undoes an approval, so a
+    limited role may only void approved Invoices within its own Approval limit."""
+    if not actor.role.can_approve:
+        raise PermissionDenied("Your role cannot void invoices.")
+    if status == "approved" and actor.role.limited and gross > limit:
+        raise PermissionDenied("Invoice gross exceeds your approval limit.")
+
+
 def check_can_propose(actor: Actor) -> None:
     if not actor.role.can_pay:
         raise PermissionDenied("Your role cannot manage payment runs.")

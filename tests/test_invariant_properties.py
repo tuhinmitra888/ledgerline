@@ -1,5 +1,5 @@
-"""Property: any sequence of domain actions, including requests the Controller answers,
-keeps Invariants 1-5 (and 7).
+"""Property: any sequence of domain actions, including requests the Controller answers and
+voids, keeps Invariants 1-5 (and 7).
 
 Actions are drawn at random and may be invalid; invalid ones must be rejected with a
 DomainError and leave the database exactly as it was (atomic actions).
@@ -19,7 +19,7 @@ from ledgerline.actors import clerk_workspace
 from ledgerline.domain.errors import DomainError
 from ledgerline.domain.messages import MessageService
 from ledgerline.domain.models import Invoice, PaymentRun
-from ledgerline.domain.services import ApprovalService, PaymentService
+from ledgerline.domain.services import ApprovalService, InvoiceService, PaymentService
 from ledgerline.domain.workspace import Workspace, clock
 from ledgerline.harness.hashing import db_hash
 from ledgerline.seed.generator import generate
@@ -41,6 +41,7 @@ action = st.one_of(
     st.tuples(st.just("send"), st.integers(0, 10), st.booleans()),
     st.tuples(st.just("chain"), st.integers(0, 40)),
     st.tuples(st.just("escalate"), st.integers(0, 40), st.booleans()),
+    st.tuples(st.just("void"), st.integers(0, 40)),
 )
 
 
@@ -111,6 +112,8 @@ def _apply(ws: Workspace, act: tuple[object, ...]) -> None:
             MessageService(ws).send_message(
                 "controller", "Request", "Please", [pool[n % len(pool)]]
             )
+        case ("void", int(n)):
+            InvoiceService(ws).void_invoice(invoices[n % len(invoices)], "Not payable")
         case _:
             pass
 

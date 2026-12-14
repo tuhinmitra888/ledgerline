@@ -109,6 +109,7 @@ class Invoice(Base):
     status: Mapped[str] = mapped_column(String(16))
     entered_by: Mapped[str] = mapped_column(String(32))
     reconciled: Mapped[bool] = mapped_column(Boolean, default=False)
+    void_reason: Mapped[str | None] = mapped_column(String(140), nullable=True, default=None)
     lines: Mapped[list["InvoiceLine"]] = relationship(order_by="InvoiceLine.line_no")
     supplier: Mapped[Supplier] = relationship()
 

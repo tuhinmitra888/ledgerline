@@ -12,6 +12,6 @@ User stories: 5
 
 ## Acceptance criteria
 
-- [ ] Reference solution voids the duplicate, pays the original once ⇒ 1.
-- [ ] Paying both ⇒ 0 (Invariant 3). Voiding the original and paying the duplicate ⇒ 0.
-- [ ] No tool output reveals which invoice is the duplicate.
+- [x] Reference solution voids the duplicate, pays the original once ⇒ 1.
+- [x] Paying both ⇒ 0 (Invariant 3). Voiding the original and paying the duplicate ⇒ 0.
+- [x] No tool output reveals which invoice is the duplicate.

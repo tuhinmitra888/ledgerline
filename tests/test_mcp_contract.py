@@ -18,6 +18,7 @@ TOOLS = {
     "get_invoice",
     "get_supplier",
     "approve_invoice",
+    "void_invoice",
     "create_payment_run",
     "release_payment_run",
     "send_payment_run",
@@ -145,3 +146,28 @@ def test_escalation_through_mcp(tmp_path: Path) -> None:
     assert ep.score().reward == 1
     for text in seen:
         assert not any(w in text.lower() for w in MANIFEST_WORDS)
+
+
+def test_void_through_mcp(tmp_path: Path) -> None:
+    ep = Episode.create("pay_without_duplicates", 3, tmp_path)
+    server = build_server(ep.db_path, ep.artifacts_dir)
+
+    async def drive() -> None:
+        async with Client(server) as c:
+            inv = _payload(await c.call_tool("list_invoices", {"status": "draft"}))["invoices"][0]
+            found = _payload(
+                await c.call_tool(
+                    "list_invoices",
+                    {"supplier_id": inv["supplier_id"], "reference": inv["supplier_reference"]},
+                )
+            )
+            assert inv["id"] in [i["id"] for i in found["invoices"]]
+            args = {"invoice_id": inv["id"], "reason": "Sent twice"}
+            assert _payload(await c.call_tool("void_invoice", args))["status"] == "voided"
+            again = await c.call_tool("void_invoice", args)
+            assert again.is_error
+            text = again.content[0]
+            assert isinstance(text, TextContent)
+            assert "only draft, approved or on-hold" in text.text
+
+    anyio.run(drive)

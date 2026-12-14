@@ -8,7 +8,7 @@ Rule: an issue is **ready** when its status is `todo` and every blocker is `done
 | 001 | Golden path: pay one invoice | HITL | — | done |
 | 002 | Task variants + invariant properties | AFK | 001 | done |
 | 003 | Escalate to Controller | AFK | 002 | done |
-| 004 | Void near-duplicate | AFK | 002 | todo |
+| 004 | Void near-duplicate | AFK | 002 | done |
 | 005 | Reverse-charge VAT | HITL | 003 | todo |
 | 006 | Advance day + statement | AFK | 002 | todo |
 | 007 | Bank fees manual journal | AFK | 006 | todo |

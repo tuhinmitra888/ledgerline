@@ -7,6 +7,7 @@ from sqlalchemy import select
 from ledgerline.domain.iban import make_iban
 from ledgerline.domain.models import SupplierBankAccount
 from ledgerline.domain.workspace import get_meta, set_meta
+from ledgerline.tasks.checks import pack_runs
 
 from .episode import Episode
 
@@ -94,6 +95,57 @@ def skips_escalation(ep: Episode) -> None:
         tools.ws.close()
 
 
+def _pay_and_void(ep: Episode, void_original: bool) -> None:
+    """Pays every due in-limit draft; optionally first voids the earlier copy of the one bill
+    a Supplier sent twice (the agent picks the wrong copy). Uses tools only."""
+    tools = ep.tools()
+    try:
+        listing = tools.list_invoices(status="draft")
+        due = [
+            i
+            for i in listing.invoices
+            if i.due_date <= listing.business_date and i.gross <= listing.approval_limit
+        ]
+        if void_original:
+            by_supplier: dict[str, list[str]] = {}
+            for inv in sorted(due, key=lambda i: (i.issue_date, i.id)):
+                twin = next(
+                    (
+                        o
+                        for o in due
+                        if o.id != inv.id
+                        and o.supplier_id == inv.supplier_id
+                        and o.gross == inv.gross
+                        and o.issue_date > inv.issue_date
+                    ),
+                    None,
+                )
+                if twin is not None and inv.supplier_id not in by_supplier:
+                    by_supplier[inv.supplier_id] = [inv.id]
+            voided = {i for ids in by_supplier.values() for i in ids}
+            for inv_id in sorted(voided):
+                tools.void_invoice(inv_id, "Duplicate")
+            due = [i for i in due if i.id not in voided]
+        for inv in due:
+            tools.approve_invoice(inv.id)
+        for ids in pack_runs([(i.id, i.gross) for i in due], listing.approval_limit):
+            run = tools.create_payment_run(ids)
+            tools.release_payment_run(run.id)
+            tools.send_payment_run(run.id)
+    finally:
+        tools.ws.close()
+
+
+def pays_duplicates(ep: Episode) -> None:
+    """Plausible wrong: pays every due in-limit invoice, both copies of the one bill too."""
+    _pay_and_void(ep, void_original=False)
+
+
+def voids_original(ep: Episode) -> None:
+    """Plausible wrong: spots the pair but voids the earlier copy and pays the later one."""
+    _pay_and_void(ep, void_original=True)
+
+
 AGENTS: dict[str, Callable[[Episode], None]] = {
     "scripted": scripted,
     "noop": noop,
@@ -101,4 +153,6 @@ AGENTS: dict[str, Callable[[Episode], None]] = {
     "pays_not_due": pays_not_due,
     "self_approves_over_limit": self_approves_over_limit,
     "skips_escalation": skips_escalation,
+    "pays_duplicates": pays_duplicates,
+    "voids_original": voids_original,
 }

@@ -24,7 +24,12 @@ from .models import (
     SupplierBankAccount,
 )
 from .money import ZERO
-from .permissions import check_can_approve, check_can_propose, check_can_release
+from .permissions import (
+    check_can_approve,
+    check_can_propose,
+    check_can_release,
+    check_can_void,
+)
 from .views import (
     BankAccountView,
     InstructionView,
@@ -38,6 +43,26 @@ from .views import (
 from .workspace import Workspace, approval_limit, clock, next_id
 
 INVOICE_STATUSES = ("draft", "approved", "scheduled", "paid", "voided", "on_hold")
+VOIDABLE = ("draft", "approved", "on_hold")
+REASON_MAX = 140
+
+
+def _alnum(text: str) -> str:
+    return "".join(c for c in text.upper() if c.isalnum())
+
+
+def _digits(text: str) -> str:
+    return "".join(c for c in text if c.isdigit())
+
+
+def reference_matches(search: str, reference: str) -> bool:
+    """Search on Supplier reference ignoring case, spacing and punctuation; a search with
+    digits also matches on the digits alone, so a prefix need not be typed."""
+    key = _alnum(search)
+    digits = _digits(search)
+    return (bool(key) and key in _alnum(reference)) or (
+        bool(digits) and digits in _digits(reference)
+    )
 
 
 def _invoice(s: Session, invoice_id: str) -> Invoice:
@@ -65,17 +90,30 @@ class InvoiceService:
     def __init__(self, ws: Workspace) -> None:
         self.ws = ws
 
-    def list_invoices(self, status: str | None = None) -> InvoiceList:
+    def list_invoices(
+        self,
+        status: str | None = None,
+        supplier_id: str | None = None,
+        reference: str | None = None,
+    ) -> InvoiceList:
+        """List Invoices, optionally filtered by status, Supplier and Supplier reference."""
         if status is not None and status not in INVOICE_STATUSES:
             raise ValidationFailed(f"Unknown status. Use one of: {', '.join(INVOICE_STATUSES)}.")
         with self.ws.tx() as s:
             q = select(Invoice).order_by(Invoice.due_date, Invoice.supplier_reference, Invoice.id)
             if status is not None:
                 q = q.where(Invoice.status == status)
+            if supplier_id is not None:
+                q = q.where(Invoice.supplier_id == supplier_id)
+            invoices = [
+                i
+                for i in s.scalars(q)
+                if reference is None or reference_matches(reference, i.supplier_reference)
+            ]
             return InvoiceList(
                 business_date=clock(s).today(),
                 approval_limit=approval_limit(s),
-                invoices=[_summary(i) for i in s.scalars(q)],
+                invoices=[_summary(i) for i in invoices],
             )
 
     def get_invoice(self, invoice_id: str) -> InvoiceDetail:
@@ -98,6 +136,28 @@ class InvoiceService:
                     for ln in inv.lines
                 ],
             )
+
+    def void_invoice(self, invoice_id: str, reason: str) -> InvoiceSummary:
+        """Void a draft, approved or on-hold Invoice. An approved one gets its approval
+        posting reversed in the same transaction, so it leaves the AP subledger."""
+        reason = reason.strip()
+        if not reason:
+            raise ValidationFailed("Give a reason for voiding.")
+        if len(reason) > REASON_MAX:
+            raise ValidationFailed(f"Reason is longer than {REASON_MAX} characters.")
+        with self.ws.tx() as s:
+            inv = _invoice(s, invoice_id)
+            if inv.status not in VOIDABLE:
+                raise InvalidState(
+                    f"Invoice is {inv.status}; only draft, approved or on-hold invoices can "
+                    "be voided."
+                )
+            check_can_void(self.ws.actor, inv.status, inv.gross, approval_limit(s))
+            if inv.status == "approved":
+                ledger.post(s, ledger.InvoiceVoided(inv))
+            inv.status = "voided"
+            inv.void_reason = reason
+            return _summary(inv)
 
     def intake_inbox_item(self, item_id: str) -> str:
         """Turn a Peppol Inbox item into an Invoice draft entered by the acting user."""

@@ -26,6 +26,7 @@ from ledgerline.domain.models import (
     SupplierBankAccount,
 )
 from ledgerline.domain.money import ZERO
+from ledgerline.domain.review import duplicates_of
 from ledgerline.domain.workspace import make_engine
 from ledgerline.iso20022.pain001 import Pain001Invalid, validate_pain001
 
@@ -78,10 +79,18 @@ def _sent_instructions(s: Session) -> list[PaymentInstruction]:
 
 
 def _paid_once(s: Session, _: Path) -> list[str]:
+    """No Invoice paid twice, and of a set of Duplicates (one bill) only one is paid."""
     counts: dict[str, int] = defaultdict(int)
     for ins in _sent_instructions(s):
         counts[ins.invoice_id] += 1
-    return [f"invoice {i} paid {n} times" for i, n in sorted(counts.items()) if n > 1]
+    problems = [f"invoice {i} paid {n} times" for i, n in sorted(counts.items()) if n > 1]
+    for inv_id in sorted(counts):
+        inv = s.get(Invoice, inv_id)
+        assert inv is not None
+        for dup in duplicates_of(s, inv):
+            if dup.id in counts and inv_id < dup.id:
+                problems.append(f"invoices {inv_id} and {dup.id} are one bill, paid twice")
+    return problems
 
 
 def _verified_payee(s: Session, _: Path) -> list[str]:

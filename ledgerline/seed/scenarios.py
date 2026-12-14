@@ -6,11 +6,14 @@
   minimal world so docs and the golden pain.001 stay fixed.
 - escalate_over_limit: 2-8 Suppliers; exactly two due draft Invoices, one within the Approval
   limit and one above it (payable once the Controller approves), plus 0-2 not yet due.
+- near_duplicate: 2-8 Suppliers; 1-4 payable Invoices, one of which (the original) is billed
+  again 1-2 days later by the same Supplier, either under the same reference with varied
+  spacing/prefix or under a new reference for the same gross; plus 0-2 not yet due.
 """
 
 from dataclasses import dataclass, field
 
-KNOWN_SCENARIOS = ("one_payable_invoice", "due_invoices", "escalate_over_limit")
+KNOWN_SCENARIOS = ("one_payable_invoice", "due_invoices", "escalate_over_limit", "near_duplicate")
 
 
 @dataclass(frozen=True)

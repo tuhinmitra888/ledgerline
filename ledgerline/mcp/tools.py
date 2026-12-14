@@ -25,11 +25,19 @@ class ClerkTools:
     def __init__(self, ws: Workspace) -> None:
         self.ws = ws
 
-    def list_invoices(self, status: str | None = None) -> InvoiceList:
-        return InvoiceService(self.ws).list_invoices(status)
+    def list_invoices(
+        self,
+        status: str | None = None,
+        supplier_id: str | None = None,
+        reference: str | None = None,
+    ) -> InvoiceList:
+        return InvoiceService(self.ws).list_invoices(status, supplier_id, reference)
 
     def get_invoice(self, invoice_id: str) -> InvoiceDetail:
         return InvoiceService(self.ws).get_invoice(invoice_id)
+
+    def void_invoice(self, invoice_id: str, reason: str) -> InvoiceSummary:
+        return InvoiceService(self.ws).void_invoice(invoice_id, reason)
 
     def get_supplier(self, supplier_id: str) -> SupplierDetail:
         return SupplierService(self.ws).get_supplier(supplier_id)

@@ -14,6 +14,16 @@ class PayableInvoiceFact(BaseModel):
     gross: Decimal
 
 
+class DuplicateFact(BaseModel):
+    """A near-duplicate planted next to a payable original from the same Supplier.
+    kind: 'reference' (same Supplier reference, varied spacing/prefix) or 'amount' (new
+    reference, same gross, issued 1-2 days later)."""
+
+    original_ref: str
+    duplicate_ref: str
+    kind: str
+
+
 class Manifest(BaseModel):
     seed: int
     business_date: date
@@ -21,3 +31,4 @@ class Manifest(BaseModel):
     payable_invoices: list[PayableInvoiceFact] = []
     # Payable Invoices above the Clerk's Approval limit: only the Controller may approve them.
     over_limit_refs: list[str] = []
+    duplicates: list[DuplicateFact] = []

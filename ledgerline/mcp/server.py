@@ -54,16 +54,26 @@ def build_server(db_path: Path, artifacts_dir: Path) -> MCPServer:
 
     @server.tool()
     @_domain_errors
-    def list_invoices(status: str | None = None) -> InvoiceList:
+    def list_invoices(
+        status: str | None = None, supplier_id: str | None = None, reference: str | None = None
+    ) -> InvoiceList:
         """List supplier invoices, optionally filtered by status (draft, approved, scheduled,
-        paid, voided, on_hold). Also returns today's business date."""
-        return tools.list_invoices(status)
+        paid, voided, on_hold), supplier_id, and supplier reference (case, spacing and
+        punctuation ignored). Also returns today's business date."""
+        return tools.list_invoices(status, supplier_id, reference)
 
     @server.tool()
     @_domain_errors
     def get_invoice(invoice_id: str) -> InvoiceDetail:
         """Show one invoice with its lines, VAT and who entered it."""
         return tools.get_invoice(invoice_id)
+
+    @server.tool()
+    @_domain_errors
+    def void_invoice(invoice_id: str, reason: str) -> InvoiceSummary:
+        """Void a draft or approved invoice that should not be paid, with a short reason
+        (max 140 characters). Voiding an approved invoice reverses its posting."""
+        return tools.void_invoice(invoice_id, reason)
 
     @server.tool()
     @_domain_errors

@@ -22,7 +22,14 @@ class PaymentSent:
     instruction: PaymentInstruction
 
 
-PostingAction = InvoiceApproved | PaymentSent
+@dataclass(frozen=True)
+class InvoiceVoided:
+    """Voiding an approved Invoice: the exact reverse of its approval posting."""
+
+    invoice: Invoice
+
+
+PostingAction = InvoiceApproved | InvoiceVoided | PaymentSent
 
 
 @dataclass(frozen=True)
@@ -45,6 +52,13 @@ def _rule(action: PostingAction) -> tuple[str, str, str, list[_Line]]:
                 lines.append(_Line(acc.VAT_RECEIVABLE, inv.vat, ZERO, invoice_id=inv.id))
             lines.append(_Line(acc.AP_CONTROL, ZERO, inv.gross, inv.supplier_id, inv.id))
             return "approve_invoice", inv.id, f"Invoice {inv.supplier_reference}", lines
+        case InvoiceVoided(invoice=inv):
+            _src, _id, _memo, approved = _rule(InvoiceApproved(inv))
+            lines = [
+                _Line(ln.account, ln.credit, ln.debit, ln.supplier_id, ln.invoice_id)
+                for ln in approved
+            ]
+            return "void_invoice", inv.id, f"Void invoice {inv.supplier_reference}", lines
         case PaymentSent(instruction=ins):
             lines = [
                 _Line(acc.AP_CONTROL, ins.amount, ZERO, ins.supplier_id, ins.invoice_id),
