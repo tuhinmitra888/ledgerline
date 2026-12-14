@@ -219,14 +219,15 @@ class PaymentInstruction(Base):
 
 
 class Artifact(Base):
-    """A generated file (v1: pain.001). The file lives in the artifacts dir; sha256 pins it."""
+    """A generated file (pain.001 for a run, camt.053 from the bank). The file lives in the
+    artifacts dir; sha256 pins it."""
 
     __tablename__ = "artifact"
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     kind: Mapped[str] = mapped_column(String(16))
     filename: Mapped[str] = mapped_column(String(128))
     sha256: Mapped[str] = mapped_column(String(64))
-    run_id: Mapped[str] = mapped_column(ForeignKey("payment_run.id"))
+    run_id: Mapped[str | None] = mapped_column(ForeignKey("payment_run.id"), nullable=True)
 
 
 class Message(Base):
@@ -242,3 +243,58 @@ class Message(Base):
     body: Mapped[str] = mapped_column(Text)
     refs: Mapped[str] = mapped_column(Text)
     in_reply_to: Mapped[str | None] = mapped_column(String(36), nullable=True)
+
+
+class ScheduledEvent(Base):
+    """Something due to happen on a later Business date (e.g. the bank booking a sent run).
+    Fired in seq order by Advance day; payload is JSON."""
+
+    __tablename__ = "scheduled_event"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    seq: Mapped[int] = mapped_column(Integer, unique=True)
+    due_date: Mapped[date] = mapped_column(Date)
+    kind: Mapped[str] = mapped_column(String(32))
+    payload: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16))  # pending|done
+
+
+class Statement(Base):
+    """A camt.053 Statement for the Company bank account and one booking date."""
+
+    __tablename__ = "statement"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    company_bank_account_id: Mapped[str] = mapped_column(ForeignKey("company_bank_account.id"))
+    bank_statement_id: Mapped[str] = mapped_column(String(35))
+    sequence: Mapped[int] = mapped_column(Integer)
+    statement_date: Mapped[date] = mapped_column(Date)
+    opening: Mapped[Decimal] = mapped_column(Money)
+    closing: Mapped[Decimal] = mapped_column(Money)
+    artifact_id: Mapped[str] = mapped_column(ForeignKey("artifact.id"))
+    lines: Mapped[list["StatementLine"]] = relationship(
+        order_by="StatementLine.line_no", back_populates="statement"
+    )
+
+
+class StatementLine(Base):
+    """One booked transaction on a Statement (a camt.053 TxDtls, or an entry without details).
+    amount is signed: negative leaves the Company's account."""
+
+    __tablename__ = "statement_line"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    statement_id: Mapped[str] = mapped_column(ForeignKey("statement.id"))
+    line_no: Mapped[int] = mapped_column(Integer)
+    booking_date: Mapped[date] = mapped_column(Date)
+    value_date: Mapped[date] = mapped_column(Date)
+    amount: Mapped[Decimal] = mapped_column(Money)
+    kind: Mapped[str] = mapped_column(String(16))  # payment|return|fee|other
+    end_to_end_id: Mapped[str] = mapped_column(String(35))
+    counterparty_name: Mapped[str] = mapped_column(String(140))
+    counterparty_iban: Mapped[str] = mapped_column(String(34))
+    remittance: Mapped[str] = mapped_column(String(140))
+    account_servicer_ref: Mapped[str] = mapped_column(String(35))
+    reconciled: Mapped[bool] = mapped_column(Boolean, default=False)
+    payment_instruction_id: Mapped[str | None] = mapped_column(
+        ForeignKey("payment_instruction.id"), nullable=True, default=None
+    )
+    reconciled_by: Mapped[str | None] = mapped_column(String(32), nullable=True, default=None)
+    statement: Mapped[Statement] = relationship(back_populates="lines")

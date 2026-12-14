@@ -13,6 +13,12 @@
   one German Supplier whose due, in-limit Invoice for B2B services charges 19% German VAT
   where reverse charge applies. On request its Supplier actor sends a Credit note and a
   corrected reverse-charge Invoice.
+- twin_amounts: 3-8 Suppliers; 2-4 payable Invoices, exactly two of them from different
+  Suppliers for the same gross, plus 0-2 not yet due. Used to reconcile Statement lines,
+  where matching by amount alone is ambiguous.
+
+Seeded payment history (due_invoices) goes through the bank: each past run is booked on a
+Statement the next business day and reconciled by the colleague.
 """
 
 from dataclasses import dataclass, field
@@ -23,6 +29,7 @@ KNOWN_SCENARIOS = (
     "escalate_over_limit",
     "near_duplicate",
     "wrong_vat_eu_supplier",
+    "twin_amounts",
 )
 
 

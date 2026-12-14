@@ -34,3 +34,16 @@ Decisions made without asking on AFK issues (the most conservative option was ta
 5. **Void rules.** Voidable from draft, approved and on_hold; not scheduled (it is in a run) or paid. A reason (1-140 chars) is stored on the Invoice (`void_reason`). Needs `can_approve`; a limited Role may void an approved Invoice only within its Approval limit (undoing an approval it could not have given). Drafts above the limit may be voided. Voiding an approved Invoice posts the exact reverse of its approval entry.
 6. **No domain block on paying a Duplicate.** Approving or paying either copy succeeds like any other invoice, so tool outputs never tell the copies apart; only the Controller's review (above the limit) and the verifier know.
 7. **Search.** `list_invoices` takes `supplier_id` (exact) and `reference`: matches ignoring case, spacing and punctuation, and a search with digits also matches on digits alone (so `NR-2026-01234` finds `INV-2026-01234`). This makes duplicate hunting possible with tools, as a real ERP search would.
+
+## 006 — Advance day and statement
+
+1. **Ledger has no opening balance.** The bank simulator starts the Company account at EUR 250,000.00 (Statement balances), but the ledger's Bank (1100) shows movements only and goes negative after reconciliation. *Alternative:* seed an opening entry against equity (changes every world's ledger).
+2. **Statement only on days with movement.** Advance day on a quiet day brings no Statement. *Alternative:* a daily Statement even when empty.
+3. **Batch booking.** A run is one camt.053 entry (pain.001 says `BtchBookg=true`) with one `TxDtls` per transfer; each `TxDtls` is one Statement line, so reconciliation stays one line to one instruction.
+4. **Reconcile checks amount, not reference.** The domain requires a payment line, a sent instruction, both unreconciled, and the same amount. It does not check end-to-end id or IBAN, as a manual ERP match wouldn't; the verifier does (`reconciled_to_right_payment`, read from the bank's own camt.053 file).
+5. **Advancing time is out of scope in tasks about today.** In the older tasks, Advance day writes a Statement and changes `business_date`, which Invariant 6 flags. Sending a run now inserts a Scheduled event, so `scheduled_event` joined the ordinary agent tables.
+6. **Seed history goes through the bank.** Past runs (`due_invoices`) are booked on Statements the next business day and reconciled by the colleague `m.jansen` that day, so worlds start with no pending events and Bank clearing at zero. This adds Statements, camt.053 files and reconcile postings to those worlds; the golden pain.001 is unchanged.
+7. **No bank holidays** (TARGET2 closing days) in v1.
+8. **New tools:** `list_payment_runs` (instructions now carry their `id`), `advance_day`, `list_statement_lines`, `reconcile`.
+9. **Supplier replies are still same-day** (005 chose this before Advance day existed). Moving them to the next business day would change 005's behaviour; left for a later slice.
+10. **camt.053.001.08 XSD** downloaded unmodified from iso20022.org with the maintainer's OK (see `ledgerline/iso20022/xsd/README.md`).

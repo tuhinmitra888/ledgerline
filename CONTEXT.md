@@ -53,10 +53,11 @@ This file is the shared vocabulary. Code, tests, issues and task prompts use the
 | **Payment run** | A batch selecting approved, due Invoices for payment on an execution date. Statuses: `proposed → released → sent`. |
 | **Payment instruction** | One credit transfer inside a Payment run (one Invoice or several for one Supplier). |
 | **pain.001** | ISO 20022 customer credit transfer initiation XML generated when a Payment run is sent. Must validate against the XSD. |
-| **Statement** | ISO 20022 camt.053 bank statement for a Company bank account and business date. |
-| **Statement line** | One booked entry on a Statement: outgoing payment, return, fee, or other. |
+| **Statement** | ISO 20022 camt.053.001.08 bank statement for a Company bank account and booking date, with opening and closing balance. The bank sends one only on a day with movement. |
+| **Statement line** | One booked transaction on a Statement (a camt.053 `TxDtls`, or an entry without details): outgoing payment, return, fee, or other. Amount signed: negative leaves the account. |
+| **Bank simulator** | Books each sent Payment run as one batch entry on the next business day after its execution date (weekends skipped), writes the camt.053, and imports its lines. Deterministic. |
 | **Return** | A payment sent back by the beneficiary bank (e.g. reason `AC04` closed account). Re-opens the Invoice for payment. |
-| **Reconciliation** | Matching Statement lines to Payment instructions or Journal entries. |
+| **Reconciliation** | Matching one payment Statement line to the sent Payment instruction it belongs to (same amount required; the end-to-end reference tells payments apart). Posts Bank clearing → Bank and sets the Invoice's `reconciled` flag. |
 
 ## Ledger
 
@@ -78,7 +79,8 @@ This file is the shared vocabulary. Code, tests, issues and task prompts use the
 | Term | Meaning |
 | --- | --- |
 | **Business date** | The run's "today". Frozen per Seed. |
-| **Advance day** | (Later slice) Moves the Business date forward; due events fire (Statements arrive, actor replies land). |
+| **Advance day** | Moves the Business date to the next business day (weekends skipped, no holidays in v1); due Scheduled events fire (Statements arrive). |
+| **Scheduled event** | Something due on a later Business date (v1: the bank booking a sent run), fired in order by Advance day. |
 
 ## Environment
 

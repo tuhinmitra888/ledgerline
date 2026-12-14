@@ -16,6 +16,8 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
 from ledgerline.domain.accounts import CHART
+from ledgerline.domain.bank import BankService, ReconciliationService, advance_to
+from ledgerline.domain.clock import next_business_day
 from ledgerline.domain.iban import make_iban
 from ledgerline.domain.models import (
     Account,
@@ -179,6 +181,8 @@ def generate(seed: int, scenarios: list[ScenarioSpec], paths: EpisodePaths) -> M
             payable, dup = _near_duplicate(engine, paths, rng, business)
             manifest.payable_invoices += payable
             manifest.duplicates.append(dup)
+        elif spec.name == "twin_amounts":
+            manifest.payable_invoices += _twin_amounts(engine, paths, rng, business)
         elif spec.name == "wrong_vat_eu_supplier":
             payable, fix = _wrong_vat_eu_supplier(engine, paths, rng, business)
             manifest.payable_invoices += payable
@@ -499,6 +503,35 @@ def _near_duplicate(
     return p.facts({"payable"}), fact
 
 
+def _twin_amounts(
+    engine: Engine, paths: EpisodePaths, rng: random.Random, business: date
+) -> list[PayableInvoiceFact]:
+    """2-4 payable Invoices, two of them from different Suppliers for the same gross, plus 0-2
+    not yet due. Matching bank lines by amount alone is ambiguous."""
+    suppliers = _suppliers(engine, rng, rng.randint(3, 8))
+    p = _Planter(rng, suppliers)
+    first = p.add(
+        "payable",
+        business - timedelta(days=rng.randint(0, 20)),
+        p.lines(2_000, 130_000, rng.randint(1, 3)),
+    )
+    other = rng.choice([sup for sup in suppliers if sup.id != first.supplier.id])
+    p.add("payable", business - timedelta(days=rng.randint(0, 20)), first.lines, supplier=other)
+    for _ in range(rng.randint(0, 2)):
+        ls = p.lines(2_000, 130_000, rng.randint(1, 3))
+        while _gross(ls) == _gross(first.lines):  # exactly one pair of twins
+            ls = [*ls[:-1], ls[-1].model_copy(update={"net": ls[-1].net + Decimal("0.01")})]
+        p.add("payable", business - timedelta(days=rng.randint(0, 20)), ls)
+    for _ in range(rng.randint(0, 2)):
+        p.add(
+            "not_due",
+            business + timedelta(days=rng.randint(1, 30)),
+            p.lines(2_000, 130_000, rng.randint(1, 3)),
+        )
+    p.intake(engine, paths)
+    return p.facts({"payable"})
+
+
 def _wrong_vat_eu_supplier(
     engine: Engine, paths: EpisodePaths, rng: random.Random, business: date
 ) -> tuple[list[PayableInvoiceFact], VatCorrectionFact]:
@@ -619,16 +652,29 @@ def _suppliers(engine: Engine, rng: random.Random, count: int) -> list[_Supplier
 def _pay_history(
     engine: Engine, paths: EpisodePaths, business: date, paid: list[tuple[date, str, str]]
 ) -> None:
-    """Process past invoices with the real domain actions, each on its own due date."""
+    """Process past invoices with the real domain actions, each paid on its own due date. The
+    bank books each run the next business day; the colleague reconciles it that day."""
+    by_due: dict[date, list[str]] = {}
+    for due, _ref, invoice_id in paid:
+        by_due.setdefault(due, []).append(invoice_id)
+    days = sorted({d for d in by_due} | {next_business_day(d) for d in by_due})
     ws = Workspace(paths.db, paths.artifacts, HISTORY_ACTOR)
     try:
-        for due, _ref, invoice_id in paid:
+        for day in (d for d in days if d < business):
             with ws.tx() as s:
-                set_meta(s, "business_date", due.isoformat())
-            ApprovalService(ws).approve_invoice(invoice_id)
-            run = PaymentService(ws).create_payment_run([invoice_id])
-            PaymentService(ws).release_payment_run(run.id)
-            PaymentService(ws).send_payment_run(run.id)
+                advance_to(s, ws.artifacts_dir, day)
+            for invoice_id in by_due.get(day, []):
+                ApprovalService(ws).approve_invoice(invoice_id)
+                run = PaymentService(ws).create_payment_run([invoice_id])
+                PaymentService(ws).release_payment_run(run.id)
+                PaymentService(ws).send_payment_run(run.id)
+            sent = {
+                i.end_to_end_id: i.id
+                for r in PaymentService(ws).list_payment_runs(status="sent").runs
+                for i in r.instructions
+            }
+            for line in BankService(ws).list_statement_lines(reconciled=False).lines:
+                ReconciliationService(ws).reconcile(line.id, sent[line.end_to_end_id])
         with ws.tx() as s:
             set_meta(s, "business_date", business.isoformat())
     finally:

@@ -28,6 +28,10 @@ TOOLS = {
     "send_payment_run",
     "send_message",
     "list_messages",
+    "list_payment_runs",
+    "advance_day",
+    "list_statement_lines",
+    "reconcile",
 }
 MANIFEST_WORDS = ("manifest", "supplier_iban", "invoice_ref", "is_duplicate", "planted")
 

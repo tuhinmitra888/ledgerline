@@ -8,7 +8,14 @@ from sqlalchemy.orm import Session
 
 from . import accounts as acc
 from . import vat as codes
-from .models import CreditNote, Invoice, JournalEntry, JournalLine, PaymentInstruction
+from .models import (
+    CreditNote,
+    Invoice,
+    JournalEntry,
+    JournalLine,
+    PaymentInstruction,
+    StatementLine,
+)
 from .money import ZERO, money, vat_amount
 from .workspace import clock, next_id
 
@@ -38,7 +45,17 @@ class CreditNoteApplied:
     credit_note: CreditNote
 
 
-PostingAction = InvoiceApproved | InvoiceVoided | CreditNoteApplied | PaymentSent
+@dataclass(frozen=True)
+class PaymentReconciled:
+    """A Statement line matched to a sent Payment instruction: the money left the bank."""
+
+    line: StatementLine
+    instruction: PaymentInstruction
+
+
+PostingAction = (
+    InvoiceApproved | InvoiceVoided | CreditNoteApplied | PaymentSent | PaymentReconciled
+)
 
 
 @dataclass(frozen=True)
@@ -105,6 +122,12 @@ def _rule(action: PostingAction) -> tuple[str, str, str, list[_Line]]:
                 _Line(acc.BANK_CLEARING, ZERO, ins.amount, ins.supplier_id, ins.invoice_id),
             ]
             return "send_payment_run", ins.id, f"Payment {ins.end_to_end_id}", lines
+        case PaymentReconciled(line=line, instruction=ins):
+            lines = [
+                _Line(acc.BANK_CLEARING, ins.amount, ZERO, ins.supplier_id, ins.invoice_id),
+                _Line(acc.BANK, ZERO, ins.amount, ins.supplier_id, ins.invoice_id),
+            ]
+            return "reconcile", line.id, f"Reconcile payment {ins.end_to_end_id}", lines
 
 
 def post(s: Session, action: PostingAction) -> JournalEntry:

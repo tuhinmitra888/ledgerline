@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from ledgerline.iso20022.pain001 import Initiation, Party, Transfer, write_pain001
 from ledgerline.peppol.ubl import UblError, document_kind, parse_ubl, parse_ubl_credit_note
 
+from . import bank as bank_sim
 from . import ledger
 from . import vat as codes
 from .errors import InvalidState, NotFound, ValidationFailed
@@ -42,6 +43,7 @@ from .views import (
     InvoiceLineView,
     InvoiceList,
     InvoiceSummary,
+    PaymentRunList,
     PaymentRunView,
     SupplierDetail,
 )
@@ -449,6 +451,7 @@ def _run_view(run: PaymentRun, file: str | None = None) -> PaymentRunView:
         total=run.total,
         instructions=[
             InstructionView(
+                id=i.id,
                 invoice_id=i.invoice_id,
                 supplier_name=i.creditor_name,
                 iban=i.iban,
@@ -530,6 +533,21 @@ class PaymentService:
             s.refresh(run)
             return _run_view(run)
 
+    def get_payment_run(self, run_id: str) -> PaymentRunView:
+        with self.ws.tx() as s:
+            return _run_view(_run(s, run_id))
+
+    def list_payment_runs(self, status: str | None = None) -> PaymentRunList:
+        if status is not None and status not in ("proposed", "released", "sent"):
+            raise ValidationFailed("Unknown status. Use one of: proposed, released, sent.")
+        with self.ws.tx() as s:
+            q = select(PaymentRun).order_by(PaymentRun.execution_date, PaymentRun.id)
+            if status is not None:
+                q = q.where(PaymentRun.status == status)
+            return PaymentRunList(
+                business_date=clock(s).today(), runs=[_run_view(r) for r in s.scalars(q)]
+            )
+
     def release_payment_run(self, run_id: str) -> PaymentRunView:
         actor = self.ws.actor
         with self.ws.tx() as s:
@@ -590,4 +608,5 @@ class PaymentService:
                 inv = _invoice(s, ins.invoice_id)
                 inv.status = "paid"
             run.status = "sent"
+            bank_sim.schedule_booking(s, run)
             return _run_view(run, filename)

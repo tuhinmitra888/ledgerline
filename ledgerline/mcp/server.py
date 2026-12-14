@@ -15,6 +15,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from ledgerline.actors import clerk_workspace
 from ledgerline.domain.errors import DomainError
 from ledgerline.domain.views import (
+    AdvanceDayResult,
     CreditNoteList,
     CreditNoteView,
     InvoiceDetail,
@@ -22,7 +23,10 @@ from ledgerline.domain.views import (
     InvoiceSummary,
     MessageList,
     MessageView,
+    PaymentRunList,
     PaymentRunView,
+    StatementLineList,
+    StatementLineView,
     SupplierDetail,
 )
 
@@ -35,7 +39,8 @@ INSTRUCTIONS = (
     "Controller (message recipient 'controller') can approve invoices and release payment "
     "runs above your approval limit; reference them by id in refs. Each supplier is reachable "
     "by message at 'supplier:<supplier_id>'; their documents (invoices, credit notes) arrive "
-    "in the system on their own."
+    "in the system on their own. advance_day moves to the next business day; the bank's "
+    "statement for the day arrives then."
 )
 
 
@@ -157,5 +162,33 @@ def build_server(db_path: Path, artifacts_dir: Path) -> MCPServer:
     def list_messages() -> MessageList:
         """List the messages you sent and received, oldest first, with today's business date."""
         return tools.list_messages()
+
+    @server.tool()
+    @_domain_errors
+    def list_payment_runs(status: str | None = None) -> PaymentRunList:
+        """List payment runs with their payment instructions (ids, payees, amounts and
+        end-to-end references), optionally by status (proposed, released, sent)."""
+        return tools.list_payment_runs(status)
+
+    @server.tool()
+    @_domain_errors
+    def advance_day() -> AdvanceDayResult:
+        """Move to the next business day (weekends are skipped). Bank statements and other
+        due events arrive."""
+        return tools.advance_day()
+
+    @server.tool()
+    @_domain_errors
+    def list_statement_lines(reconciled: bool | None = None) -> StatementLineList:
+        """List lines of the bank statements received for the company account (amount
+        negative = money paid out), optionally only reconciled or unreconciled ones."""
+        return tools.list_statement_lines(reconciled)
+
+    @server.tool()
+    @_domain_errors
+    def reconcile(statement_line_id: str, payment_instruction_id: str) -> StatementLineView:
+        """Reconcile a bank statement line with the sent payment instruction it belongs to
+        (same amount). Moves the amount from bank clearing to bank."""
+        return tools.reconcile(statement_line_id, payment_instruction_id)
 
     return server

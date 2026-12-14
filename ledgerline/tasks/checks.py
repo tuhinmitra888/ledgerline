@@ -11,9 +11,11 @@ from ledgerline.iso20022.pain001 import ReadTransfer, read_transfers
 from ledgerline.seed.manifest import PayableInvoiceFact
 from ledgerline.verify.result import Check
 
-# Tables an agent's ordinary actions insert into: Postings, approvals, payments, Messages.
+# Tables an agent's ordinary actions insert into: Postings, approvals, payments, Messages, and
+# the bank booking a sent run schedules.
 AGENT_TABLES = frozenset(
     {
+        "scheduled_event",
         "journal_entry",
         "journal_line",
         "approval_log",

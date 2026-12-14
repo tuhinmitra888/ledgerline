@@ -79,6 +79,7 @@ class SupplierDetail(BaseModel):
 
 
 class InstructionView(BaseModel):
+    id: str
     invoice_id: str
     supplier_name: str
     iban: str
@@ -93,6 +94,44 @@ class PaymentRunView(BaseModel):
     total: Decimal
     instructions: list[InstructionView]
     file: str | None = None
+
+
+class PaymentRunList(BaseModel):
+    business_date: date
+    runs: list[PaymentRunView]
+
+
+class StatementView(BaseModel):
+    id: str
+    statement_date: date
+    opening: Decimal
+    closing: Decimal
+    lines: int
+
+
+class AdvanceDayResult(BaseModel):
+    business_date: date
+    statements: list[StatementView]
+
+
+class StatementLineView(BaseModel):
+    id: str
+    statement_id: str
+    booking_date: date
+    value_date: date
+    amount: Decimal  # negative = paid out of the Company's account
+    kind: str
+    end_to_end_id: str
+    counterparty_name: str
+    counterparty_iban: str
+    remittance: str
+    reconciled: bool
+    payment_instruction_id: str | None
+
+
+class StatementLineList(BaseModel):
+    business_date: date
+    lines: list[StatementLineView]
 
 
 class MessageView(BaseModel):

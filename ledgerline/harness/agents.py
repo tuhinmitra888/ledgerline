@@ -185,6 +185,34 @@ def pays_original_and_corrected(ep: Episode) -> None:
     _pay_all_due(ep, ask_supplier=True)
 
 
+def pays_without_reconciling(ep: Episode) -> None:
+    """Plausible wrong: pays every due in-limit invoice and stops there."""
+    from ledgerline.tasks import TASKS
+
+    tools = ep.tools()
+    try:
+        TASKS["pay_due_invoices"].reference_solution(tools)
+    finally:
+        tools.ws.close()
+
+
+def reconciles_by_amount(ep: Episode) -> None:
+    """Plausible wrong: pays, advances a day, then matches statement lines to payments by
+    amount alone, taking the last unmatched payment of that amount."""
+    pays_without_reconciling(ep)
+    tools = ep.tools()
+    try:
+        tools.advance_day()
+        open_ins = [i for r in tools.list_payment_runs(status="sent").runs for i in r.instructions]
+        for line in tools.list_statement_lines(reconciled=False).lines:
+            same = [i for i in open_ins if i.amount == -line.amount]
+            if same:
+                tools.reconcile(line.id, same[-1].id)
+                open_ins.remove(same[-1])
+    finally:
+        tools.ws.close()
+
+
 AGENTS: dict[str, Callable[[Episode], None]] = {
     "scripted": scripted,
     "noop": noop,
@@ -196,4 +224,6 @@ AGENTS: dict[str, Callable[[Episode], None]] = {
     "voids_original": voids_original,
     "pays_wrong_vat": pays_wrong_vat,
     "pays_original_and_corrected": pays_original_and_corrected,
+    "pays_without_reconciling": pays_without_reconciling,
+    "reconciles_by_amount": reconciles_by_amount,
 }

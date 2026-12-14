@@ -2,6 +2,7 @@
 
 from datetime import date
 
+from ledgerline.domain.bank import BankService, ReconciliationService
 from ledgerline.domain.messages import MessageService
 from ledgerline.domain.services import (
     ApprovalService,
@@ -11,6 +12,7 @@ from ledgerline.domain.services import (
     SupplierService,
 )
 from ledgerline.domain.views import (
+    AdvanceDayResult,
     CreditNoteList,
     CreditNoteView,
     InvoiceDetail,
@@ -18,7 +20,10 @@ from ledgerline.domain.views import (
     InvoiceSummary,
     MessageList,
     MessageView,
+    PaymentRunList,
     PaymentRunView,
+    StatementLineList,
+    StatementLineView,
     SupplierDetail,
 )
 from ledgerline.domain.workspace import Workspace
@@ -76,3 +81,15 @@ class ClerkTools:
 
     def list_messages(self) -> MessageList:
         return MessageService(self.ws).list_messages()
+
+    def list_payment_runs(self, status: str | None = None) -> PaymentRunList:
+        return PaymentService(self.ws).list_payment_runs(status)
+
+    def advance_day(self) -> AdvanceDayResult:
+        return BankService(self.ws).advance_day()
+
+    def list_statement_lines(self, reconciled: bool | None = None) -> StatementLineList:
+        return BankService(self.ws).list_statement_lines(reconciled)
+
+    def reconcile(self, statement_line_id: str, payment_instruction_id: str) -> StatementLineView:
+        return ReconciliationService(self.ws).reconcile(statement_line_id, payment_instruction_id)
